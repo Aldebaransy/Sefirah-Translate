@@ -1,0 +1,180 @@
+import { IMAGE_SCHEMA, IMAGE_SYSTEM, PROMPT_VERSION, TEXT_SCHEMA, TEXT_SYSTEM, BLOCK_TYPES, imagePreamble } from './prompt.js';
+import * as store from './store.js';
+import { ApiError, generate } from './gemini.js';
+
+store.lockStorage();
+chrome.runtime.onInstalled.addListener(() => store.cachePrune().catch(() => {}));
+
+const LANG = 'tr';
+const jobs = new Map(); // sekme numarası -> süren isteklerin durdurucuları
+
+const sha = async (text) => {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
+};
+const imageKey = (hash, model) => `img:${LANG}:${PROMPT_VERSION}:${model}:${hash}`;
+
+// Modelden gelen her alan denetlenir; sayfaya yalnızca bu temiz biçim gider.
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+export function cleanBlocks(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .slice(0, 60)
+    .map((b, i) => ({
+      order: Number.isFinite(b?.order) ? b.order : i + 1,
+      original: str(b?.original, 1500),
+      translation: str(b?.translation, 1500).replace(/\s*\n\s*/g, ' '),
+      box: Array.isArray(b?.box_2d) && b.box_2d.length === 4 ? b.box_2d.map(Number) : null,
+      type: BLOCK_TYPES.includes(b?.type) ? b.type : 'caption',
+      color: /^#[0-9a-f]{6}$/i.test(b?.text_color) ? b.text_color.toLowerCase() : null,
+      confidence: Math.min(1, Math.max(0, Number(b?.confidence) || 0)),
+    }))
+    .filter((b) => b.original && b.box?.every((n) => Number.isFinite(n) && n >= -20 && n <= 1020))
+    .sort((a, b) => a.order - b.order);
+}
+const cleanGlossary = (list) =>
+  (Array.isArray(list) ? list : [])
+    .slice(0, 30)
+    .map((g) => ({ source: str(g?.source, 80), target: str(g?.target, 80) }))
+    .filter((g) => g.source && g.target);
+
+async function askImages(items, ctx, model, signal) {
+  const parts = [{ text: imagePreamble(ctx) }];
+  items.forEach((it, i) => {
+    parts.push({ text: `Image index ${i}:` });
+    parts.push({ inlineData: { mimeType: it.mime, data: it.data } });
+  });
+  const out = await generate({ model, system: IMAGE_SYSTEM, schema: IMAGE_SCHEMA, parts, signal });
+  const glossary = cleanGlossary(out?.glossary);
+  const results = items.map((_, i) => {
+    const hit = out?.images?.find((x) => x?.index === i);
+    return hit ? { blocks: cleanBlocks(hit.blocks), glossary } : { error: 'Gemini bu parça için yanıt vermedi.' };
+  });
+  await store.cacheSet(items.flatMap((it, i) => (results[i].error ? [] : [[imageKey(it.hash, model), results[i]]])));
+  return results;
+}
+
+async function translateImages(msg, signal) {
+  const { model } = await store.getSettings();
+  try {
+    return await askImages(msg.items, msg.context, model, signal);
+  } catch (e) {
+    if (e.fatal || e.code === 'cancelled' || !(e instanceof ApiError)) throw e;
+    if (msg.items.length === 1) return [{ error: e.message }];
+    // Toplu istek içerik yüzünden düştüyse parçaları bir kez tek tek dene.
+    const out = [];
+    for (const it of msg.items) {
+      try {
+        out.push(...(await askImages([it], msg.context, model, signal)));
+      } catch (e2) {
+        if (e2.fatal || e2.code === 'cancelled') throw e2;
+        out.push({ error: e2.message });
+      }
+    }
+    return out;
+  }
+}
+
+async function translateTexts(list, signal) {
+  const { model } = await store.getSettings();
+  const keys = await Promise.all(list.map(async (t) => `txt:${LANG}:${PROMPT_VERSION}:${model}:${await sha(t)}`));
+  const out = await store.cacheGet(keys);
+  const miss = list.map((t, i) => ({ i, t })).filter(({ i }) => out[i] === null);
+  if (miss.length) {
+    const res = await generate({
+      model, system: TEXT_SYSTEM, schema: TEXT_SCHEMA, signal,
+      parts: [{ text: JSON.stringify(miss) }],
+    });
+    const save = [];
+    for (const r of Array.isArray(res) ? res : []) {
+      const t = str(r?.t, 3000);
+      if (!t || !miss.some((m) => m.i === r.i)) continue;
+      out[r.i] = t;
+      save.push([keys[r.i], t]);
+    }
+    await store.cacheSet(save);
+  }
+  return out;
+}
+
+async function testKey() {
+  // Gerçek bir görselle dener: anahtar, model, görsel okuma ve JSON şeması birlikte sınanır.
+  const c = new OffscreenCanvas(420, 160);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 420, 160);
+  g.fillStyle = '#000'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center';
+  g.fillText('GOOD MORNING,', 210, 70); g.fillText('MY FRIEND!', 210, 110);
+  const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  const { model } = await store.getSettings();
+  const out = await generate({
+    model, system: IMAGE_SYSTEM, schema: IMAGE_SCHEMA,
+    parts: [
+      { text: imagePreamble({}) }, { text: 'Image index 0:' },
+      { inlineData: { mimeType: 'image/png', data: btoa(String.fromCharCode(...bytes)) } },
+    ],
+  });
+  const b = cleanBlocks(out?.images?.[0]?.blocks)[0];
+  if (!b) throw new ApiError('badjson', 'Anahtar çalıştı ama model test yazısını bulamadı.');
+  return b.translation;
+}
+
+const status = async () => ({
+  settings: await store.getSettings(),
+  usage: await store.getUsage(),
+  key: await store.keyState(),
+  cache: await store.cacheCount().catch(() => 0),
+  models: Object.entries(store.MODELS).map(([id, m]) => ({ id, label: m.label })),
+});
+
+// Yalnızca eklentinin kendi sayfaları (popup) çağırabilir.
+const PRIVATE = {
+  status,
+  saveSettings: async (m) => { await store.saveSettings(m.patch); return status(); },
+  setKey: async (m) => { await store.setKey(String(m.key || '').trim(), !!m.remember); return status(); },
+  clearKey: async () => { await store.clearKey(); return status(); },
+  clearCache: async () => { await store.cacheClear(); return status(); },
+  testKey,
+};
+
+// İçerik betiği de çağırabilir; hiçbiri anahtarı döndürmez.
+const PUBLIC = {
+  config: async () => ({ ...(await store.getSettings()), hasKey: (await store.keyState()) !== 'none' }),
+  cacheGet: async (m) => {
+    const { model } = await store.getSettings();
+    return store.cacheGet(m.hashes.map((h) => imageKey(h, model)));
+  },
+  translateImages: (m, signal) => translateImages(m, signal),
+  translateTexts: (m, signal) => translateTexts(m.texts, signal),
+  cancel: async (_m, _s, tab) => { jobs.get(tab)?.forEach((c) => c.abort()); jobs.delete(tab); },
+  badge: async (m, _s, tab) => {
+    if (tab === undefined) return;
+    await chrome.action.setBadgeText({ tabId: tab, text: String(m.text || '').slice(0, 4) });
+    await chrome.action.setBadgeBackgroundColor({ tabId: tab, color: m.error ? '#c2413b' : '#2f7d5b' });
+  },
+};
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return;
+  const own = sender.url?.startsWith(chrome.runtime.getURL(''));
+  const fn = PUBLIC[msg?.type] || (own && PRIVATE[msg?.type]);
+  if (!fn) return;
+  const tab = sender.tab?.id;
+  const ctl = new AbortController();
+  const tracked = msg.type.startsWith('translate');
+  if (tracked) {
+    if (!jobs.has(tab)) jobs.set(tab, new Set());
+    jobs.get(tab).add(ctl);
+  }
+  Promise.resolve(fn(msg, ctl.signal, tab))
+    .then((data) => reply({ ok: true, data }))
+    .catch((e) => reply({
+      ok: false,
+      code: e?.code || 'internal',
+      fatal: e instanceof ApiError ? e.fatal : true,
+      message: e instanceof ApiError ? e.message : 'Eklentide beklenmeyen bir hata oldu.',
+    }))
+    .finally(() => jobs.get(tab)?.delete(ctl));
+  return true;
+});
+
+chrome.tabs.onRemoved.addListener((id) => { jobs.get(id)?.forEach((c) => c.abort()); jobs.delete(id); });
