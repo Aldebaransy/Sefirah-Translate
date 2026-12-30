@@ -47,8 +47,8 @@
     });
   }
 
-  const VOWEL = /[aeıioöuüâîû]/i;
-  // Türkçe heceleme: her hecede bir ünlü; ünlüden önceki tek ünsüz sonraki heceye geçer.
+  const VOWEL = /[aeıiİoöuüâîûə]/i;
+  // Türkçe ve Azerbaycanca heceleme: her hecede bir ünlü; ünlüden önceki tek ünsüz sonraki heceye geçer.
   function syllables(word) {
     const ch = [...word];
     const v = ch.map((c, i) => (VOWEL.test(c) ? i : -1)).filter((i) => i >= 0);
@@ -59,5 +59,35 @@
     return out.filter(Boolean);
   }
 
-  Object.assign(W, { toPixels, overlap, sameBlock, planChunks, syllables });
+  // Çince ve Japonca sözcük arası boşluksuzdur: her harften sonra bölünebilir, ama kapanış
+  // işareti ve küçük kana satır başına, açılış işareti satır sonuna düşmez.
+  const CJK = /[「『（〈《【“‘(\[]*(?:[A-Za-z0-9À-ɏ]+|.)[、。，．・：；！？!?…‥ー〜～」』）〉》】”’)\],.:;—々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ]*/gsu;
+  const characters = (word) => word.match(CJK) || [];
+  // Aynı metnin sözcükleri: sınır, hem sözcük hem de yukarıdaki kurala göre bölünebilen yerdedir.
+  function cjkWords(text, lang) {
+    const ends = new Set([...new Intl.Segmenter(lang, { granularity: 'word' }).segment(text)].map((s) => s.index + s.segment.length));
+    const out = [];
+    let word = '', at = 0;
+    for (const c of characters(text)) {
+      word += c; at += c.length;
+      if (ends.has(at)) { out.push(word); word = ''; }
+    }
+    return word ? [...out, word] : out;
+  }
+
+  /* Dilin yerleşim kuralları. split: sığmayan sözcük nasıl bölünür (hyphen: hece ve tire,
+     char: tiresiz, her harfte). words: boşluksuz yazıda sözcükleri ayırmak için dil kodu. font: Comic Sans'ta
+     harfleri eksik olan diller için yazı tipi. */
+  const LANG_RULES = {
+    tr: { split: 'hyphen' },
+    az: { split: 'hyphen' },
+    ja: { split: 'char', words: 'ja', font: '"Yu Gothic UI", Meiryo, "Hiragino Sans", "Noto Sans JP", sans-serif' },
+    zh: { split: 'char', words: 'zh', font: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
+    ko: { split: 'char', font: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif' },
+    ar: { rtl: true, font: '"Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif' },
+    vi: { font: '"Segoe UI", "Noto Sans", Arial, sans-serif' },
+  };
+  const langRules = (lang) => LANG_RULES[lang] || {};
+
+  Object.assign(W, { toPixels, overlap, sameBlock, planChunks, syllables, characters, cjkWords, langRules });
 })();

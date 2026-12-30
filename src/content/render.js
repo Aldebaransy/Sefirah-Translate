@@ -8,7 +8,7 @@
     comic: '"Comic Sans MS", "Comic Neue", "Segoe UI", sans-serif',
     plain: '"Segoe UI", "Noto Sans", Arial, sans-serif',
   };
-  const fontOf = (type) => (type === 'speech' || type === 'thought' || type === 'sfx' ? FONT.comic : FONT.plain);
+  const fontOf = (type, rules) => rules.font || (type === 'speech' || type === 'thought' || type === 'sfx' ? FONT.comic : FONT.plain);
   const WEIGHT = 700;
 
   const ctx = document.createElement('canvas').getContext('2d');
@@ -28,7 +28,9 @@
   const svg = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
 
   class Layer {
-    constructor(container) {
+    constructor(container, lang) {
+      this.lang = lang;
+      this.rules = W.langRules(lang);
       document.querySelectorAll('[data-webtoon-cevirmen]').forEach((e) => e.remove());
       this.container = container;
       this.oldPosition = null;
@@ -97,11 +99,11 @@
     }
 
     draw(f, b, scale) {
-      const font = fontOf(b.type);
+      const font = fontOf(b.type, this.rules);
       const m = metricsFor(font);
       const base = Math.max(12, b.glyph / m.cap);
       const max = base * 1.05 * scale;
-      const fit = W.fitText(b.translation, b.area, { max, soft: Math.min(max, base * 0.72), min: Math.min(max, Math.max(9, base * 0.4)) }, m) || (b.mode === "flat" ? W.fitText(b.translation, b.area, {max: Math.min(max, 12), soft: 8, min: 6}, m) : null);
+      const fit = W.fitText(b.translation, b.area, { max, soft: Math.min(max, base * 0.72), min: Math.min(max, Math.max(9, base * 0.4)) }, m, this.rules) || (b.mode === "flat" ? W.fitText(b.translation, b.area, {max: Math.min(max, 12), soft: 8, min: 6}, m, this.rules) : null);
       if (!fit) return false;
       const pct = (v, t) => `${(v / t) * 100}%`;
       const kids = [];
@@ -117,7 +119,7 @@
       if (b.mode === 'panel') {
         s.append(svg('rect', { x: b.box.x0 - 4, y: b.box.y0 - 4, width: b.box.x1 - b.box.x0 + 8, height: b.box.y1 - b.box.y0 + 8, rx: 8, fill: b.bg, 'fill-opacity': 0.93 }));
       }
-      const t = svg('text', { 'font-family': font, 'font-size': fit.size, 'font-weight': WEIGHT, 'text-anchor': 'middle', fill: b.color });
+      const t = svg('text', { 'font-family': font, 'font-size': fit.size, 'font-weight': WEIGHT, 'text-anchor': 'middle', fill: b.color, lang: this.lang, direction: this.rules.rtl ? 'rtl' : 'ltr' });
       if (b.mode === 'outline') {
         for (const [k, v] of Object.entries({ stroke: b.outline, 'stroke-width': fit.size * 0.22, 'stroke-linejoin': 'round', 'paint-order': 'stroke' })) t.setAttribute(k, v);
       }

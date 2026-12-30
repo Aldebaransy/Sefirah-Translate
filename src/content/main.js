@@ -15,6 +15,7 @@
     phase: 'idle',           // idle | running | stopped | error
     original: false, message: '', cfg: null,
     adapter: null, layer: null, text: null, chapter: '',
+    lang: '',                // sayfanın çevrildiği dil; ayar değişse de istekler bununla gider
     chunks: new Map(),       // img -> {w, h, list:[chunk]}
     picked: null,            // otomatik kapalıyken başlatma anında görünen parçalar
     lines: new Map(), glossary: new Map(),
@@ -212,14 +213,14 @@
       }));
       if (!ready.length) return;
       ready.sort((a, b) => a.order - b.order);
-      const hit = await call('cacheGet', { hashes: ready.map((c) => c.hash) });
+      const hit = await call('cacheGet', { hashes: ready.map((c) => c.hash), lang: S.lang });
       const miss = [];
       const repairs = [];
       ready.forEach((c, i) => { if (S.run !== run) return; if (hit[i]) accept(c, hit[i], repairs); else miss.push(c); });
       if (!miss.length) { await repair(repairs, run); return; }
       if (!live(run)) { release(miss); return; }
       const items = await Promise.all(miss.map(encode));
-      const res = await call('translateImages', { items, context: context(miss[0].order) });
+      const res = await call('translateImages', { items, lang: S.lang, context: context(miss[0].order) });
       if (S.run !== run) return;
       miss.forEach((c, i) => (res[i]?.error || !res[i] ? fail(c, res[i]?.error || "Missing response") : accept(c, res[i], repairs)));
       await repair(repairs, run);
@@ -241,14 +242,14 @@
     if(!entries.length || !live(run)) {release(entries.map(e=>e.c));return;}
     try {
       const hashes=entries.map(e=>e.c.hash+':repair');
-      const cached=await call('cacheGet',{hashes});
+      const cached=await call('cacheGet',{hashes,lang:S.lang});
       for(let i=0;i<entries.length;i++){
         const {c,res}=entries[i];
         if(!live(run)) break;
         let result=cached[i];
         if(!result){
           const item=await encode(c);item.hash=hashes[i];
-          result=(await call('translateImages',{items:[item],context:{...context(c.order),
+          result=(await call('translateImages',{items:[item],lang:S.lang,context:{...context(c.order),
             repair:res.blocks.map(b=>({box:b.box,original:b.original,translated:!!b.translation}))}}))[0];
         }
         if(!live(run))break;
@@ -282,7 +283,7 @@
     if (!S.cfg.pageText || S.textBusy) return;
     S.textBusy = true;
     try {
-      await S.text.run((texts) => call('translateTexts', { texts }));
+      await S.text.run((texts) => call('translateTexts', { texts, lang: S.lang }));
     } catch (e) {
       if (S.run === run && e.fatal && e.code !== 'cancelled') halt(e);
     } finally { S.textBusy = false; }
@@ -324,14 +325,13 @@
     if (!S.cfg.hasKey) { S.phase = 'error'; S.message = 'Önce Gemini API anahtarını gir.'; return; }
     const adapter = W.adapters.find((a) => a.matches());
     if (!adapter) { S.phase = 'error'; S.message = 'Bu sayfada webtoon görseli bulunamadı.'; return; }
-    if (!S.layer || S.chapter !== adapter.chapter() || !S.layer.host.isConnected) {
-      S.layer?.destroy();
+    if (!S.layer || S.chapter !== adapter.chapter() || !S.layer.host.isConnected || S.lang !== S.cfg.lang) {
+      if (S.layer) reset();
       S.adapter = adapter;
       S.chapter = adapter.chapter();
-      S.layer = new W.Layer(adapter.container());
+      S.lang = S.cfg.lang;
+      S.layer = new W.Layer(adapter.container(), S.lang);
       S.text = new W.PageText(adapter);
-      S.chunks.clear(); S.lines.clear(); S.glossary.clear();
-      S.counts = { blocks: 0, low: 0, nofit: 0, failed: 0 };
     }
     // Başarısız parçalar yalnızca kullanıcı yeniden başlatınca bir daha denenir.
     const again = S.phase === 'running'; // sürerken basılırsa giden istekler korunur
@@ -341,6 +341,17 @@
     S.phase = 'running'; S.message = '';
     pick();
     toggle(false);
+  }
+  // Süren işi bırakır ve sayfayı orijinal hâline döndürür.
+  function reset() {
+    abandon();
+    S.layer.destroy();
+    S.text.show(false);
+    S.layer = S.text = S.adapter = null;
+    S.phase = 'idle'; S.original = false; S.message = '';
+    S.chunks.clear(); S.lines.clear(); S.glossary.clear();
+    S.counts = { blocks: 0, low: 0, nofit: 0, failed: 0 };
+    badge();
   }
   function pick() {
     S.picked = null;
@@ -373,6 +384,7 @@
         const old = S.cfg;
         S.cfg = await call('config');
         if (!S.layer) return;
+        if (S.lang !== S.cfg.lang) return reset();
         if (old.fontScale !== S.cfg.fontScale) S.layer.rescale(S.cfg.fontScale);
         if (old.auto !== S.cfg.auto) pick();
         schedule();

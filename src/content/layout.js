@@ -1,4 +1,4 @@
-/* Türkçe metni, satır satır ölçülmüş boş alana sığan en büyük puntoyla yerleştirir.
+/* Çeviriyi, satır satır ölçülmüş boş alana sığan en büyük puntoyla yerleştirir.
    Alan balonun biçimini izlediği için oval balonda üst ve alt satırlar kısalır. */
 (() => {
   const W = (globalThis.WTC ??= {});
@@ -11,7 +11,7 @@
     return m === Infinity ? 0 : m * 2;
   }
 
-  // units: [{t, w, glue}] glue=true ise önceki parçaya boşluksuz (hece) bağlanır.
+  // units: [{t, w, glue, bare}] glue=true ise önceki parçaya boşluksuz (hece) bağlanır; bare ise tire konmaz.
   function flow(units, widths, size, m) {
     const lines = [];
     let i = 0;
@@ -21,14 +21,14 @@
         const u = units[i];
         const lead = text && !u.glue ? m.space : 0;
         const next = units[i + 1];
-        const hy = next?.glue ? m.hyphen : 0;
+        const hy = next?.glue && !next.bare ? m.hyphen : 0;
         if ((w + lead + u.w + hy) * size > max && !(next?.glue && fitsWhole(units, i, w + lead, size, max))) break;
         text += (lead ? ' ' : '') + u.t;
         w += lead + u.w;
         i++;
       }
       if (!text) return null;
-      if (units[i]?.glue) { text += '-'; w += m.hyphen; }
+      if (units[i]?.glue && !units[i].bare) { text += '-'; w += m.hyphen; }
       lines.push({ text, w: w * size });
       if (i === units.length) return lines;
     }
@@ -70,14 +70,13 @@
   }
 
   // m: 1px puntoya göre ölçüler {width(text), space, hyphen, cap}
-  function fitText(text, area, { max, min, soft }, m) {
+  function fitText(text, area, { max, min, soft }, m, rules = { split: 'hyphen' }) {
     const words = text.split(/\s+/).filter(Boolean);
     if (!words.length) return null;
-    const whole = words.map((t) => ({ t, w: m.width(t), glue: false }));
-    const split = words.flatMap((w) => {
-      const s = [...w].length > 5 ? W.syllables(w) : [w];
-      return s.map((t, i) => ({ t, w: m.width(t), glue: i > 0 }));
-    });
+    const bare = rules.split === 'char';
+    const cut = (w) => (bare ? W.characters(w) : rules.split === 'hyphen' && [...w].length > 5 ? W.syllables(w) : [w]);
+    const split = words.flatMap((w) => cut(w).map((t, i) => ({ t, w: m.width(t), glue: i > 0, bare })));
+    const whole = words.flatMap((w) => (rules.words ? W.cjkWords(w, rules.words) : [w]).map((t, i) => ({ t, w: m.width(t), glue: i > 0, bare })));
     for (let s = max; s >= soft; s *= 0.96) { const r = attempt(whole, area, s, m); if (r) return r; }
     for (let s = soft; s >= min; s *= 0.96) {
       const r = attempt(whole, area, s, m) || attempt(split, area, s, m);
