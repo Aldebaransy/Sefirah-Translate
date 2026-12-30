@@ -16,6 +16,8 @@ button.primary:hover:not(:disabled) { background: #63d39d; }
 p { margin: 0; }
 .muted { color: var(--muted); font-size: 12px; }
 .bad { color: var(--bad); }
+.warn { color: #e0b050; font-size: 12px; }
+.warn:empty { display: none; }
 #statusBox { display: grid; gap: 5px; padding: 9px 10px; background: var(--card); border-radius: 7px; }
 progress { width: 100%; height: 4px; border: 0; border-radius: 2px; background: var(--line); overflow: hidden; appearance: none; }
 progress::-webkit-progress-bar { background: var(--line); }

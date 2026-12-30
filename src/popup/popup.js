@@ -57,6 +57,7 @@ function showInfo(i) {
   $('reqBar').value = Math.min(1, u.requests / s.dailyLimit);
   $('cost').textContent = `${num(u.inTokens + u.outTokens)} belirteç · ücretli katmanda yaklaşık $${u.cost.toFixed(3)}`;
   $('keyState').textContent = { none: '', session: '(oturum için kayıtlı)', saved: '(bu bilgisayarda kayıtlı)' }[i.key];
+  $('notice').textContent = i.notice;
   $('cache').textContent = `${num(i.cache)} kayıt`;
   if (i.key === 'none') $('settings').open = true;
 }
