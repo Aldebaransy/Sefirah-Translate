@@ -74,36 +74,62 @@
       }
     }
 
-    // Komşu görselin parçasından aynı yazı zaten çizildi mi?
-    has(img, w, h, block) {
+    // Komşu görselin parçasından aynı yazı zaten çizildiyse o çizim. skip: sayılmayacak çizim.
+    find(img, w, h, block, skip) {
       const r = img.getBoundingClientRect(), s = r.width / w;
       const abs = (b, rect, k) => ({ x0: rect.left + b.x0 * k, y0: rect.top + b.y0 * k, x1: rect.left + b.x1 * k, y1: rect.top + b.y1 * k });
       const me = { box: abs(block.box, r, s), original: block.original };
       for (const [im, f] of this.frames) {
         const q = im.getBoundingClientRect();
         if (q.bottom < r.top - 5 || q.top > r.bottom + 5) continue;
-        if (f.blocks.some((b) => W.sameBlock(me, { box: abs(b.box, q, q.width / f.w), original: b.original }))) return true;
+        const hit = f.blocks.find((b) => b !== skip && W.sameBlock(me, { box: abs(b.box, q, q.width / f.w), original: b.original }));
+        if (hit) return hit;
       }
-      return false;
+      return null;
     }
 
-    // block koordinatları görselin doğal piksellerindedir. Sığmazsa false döner, orijinal kalır.
+    // block koordinatları görselin doğal piksellerindedir. Sığmazsa null döner, orijinal kalır.
     add(img, w, h, block, scale) {
       const f = this.frame(img, w, h);
       const node = css(document.createElement('div'), { position: 'absolute', inset: '0' });
       const item = { ...block, node };
-      if (!this.draw(f, item, scale)) return false;
+      if (!this.draw(f, item, scale)) return null;
       f.el.append(node);
       f.blocks.push(item);
-      return true;
+      return item;
+    }
+    remove(item) {
+      item.node.remove();
+      for (const f of this.frames.values()) f.blocks = f.blocks.filter((b) => b !== item);
+    }
+    drop(img) {
+      const f = this.frames.get(img);
+      if (!f) return;
+      f.el.remove(); this.frames.delete(img); this.ro.unobserve(img);
+    }
+
+    // Önce balonun boş alanı. Alan dar ölçülmüşse özgün yazının kendi dikdörtgeni, en son küçük punto ve
+    // zorunlu bölme denenir: okunur küçük yazı, İngilizce kalmasından iyidir.
+    fit(b, m, base, scale) {
+      const max = base * 1.05 * scale, t = b.translation;
+      const size = { max, soft: Math.min(max, base * 0.72), min: Math.min(max, Math.max(9, base * 0.4)) };
+      const first = W.fitText(t, b.area, size, m, this.rules);
+      if (first && first.size > max * 0.6) return first;
+      const [bw, bh] = [b.box.x1 - b.box.x0, b.box.y1 - b.box.y0];
+      const y0 = Math.floor(b.box.y0 - 3), y1 = b.box.y1 + 3;
+      const own = { cx: (b.box.x0 + b.box.x1) / 2, cy: (b.box.y0 + b.box.y1) / 2, y0, y1, top: y0, half: new Float32Array(Math.ceil(bh) + 8).fill(bw / 2 + 3) };
+      const second = W.fitText(t, own, size, m, this.rules);
+      if (first || second) return second && second.size > (first?.size || 0) * 1.25 ? second : first || second;
+      const tiny = { max: Math.min(max, 12), soft: 8, min: 6 };
+      for (const area of [b.area, own]) { const r = W.fitText(t, area, tiny, m, this.rules); if (r) return r; }
+      return this.rules.rtl ? null : W.fitText(t, own, tiny, m, { ...this.rules, split: this.rules.split === 'char' ? 'char' : 'any' });
     }
 
     draw(f, b, scale) {
       const font = fontOf(b.type, this.rules);
       const m = metricsFor(font);
       const base = Math.max(12, b.glyph / m.cap);
-      const max = base * 1.05 * scale;
-      const fit = W.fitText(b.translation, b.area, { max, soft: Math.min(max, base * 0.72), min: Math.min(max, Math.max(9, base * 0.4)) }, m, this.rules) || (b.mode === "flat" ? W.fitText(b.translation, b.area, {max: Math.min(max, 12), soft: 8, min: 6}, m, this.rules) : null);
+      const fit = this.fit(b, m, base, scale);
       if (!fit) return false;
       const pct = (v, t) => `${(v / t) * 100}%`;
       const kids = [];
@@ -148,7 +174,10 @@
       for (const f of this.frames.values()) for (const b of f.blocks) this.draw(f, b, scale);
     }
 
-    show(on) { css(this.host, { display: on ? 'block' : 'none' }); }
+    show(on) {
+      css(this.host, { display: on ? 'block' : 'none' });
+      if (on) this.reposition(); // gizliyken eklenen çerçevelerin yeri ölçülemez
+    }
 
     destroy() {
       this.ro.disconnect();

@@ -79,15 +79,186 @@
     return { label, list };
   }
 
-  /* img: {data,width,height} parça görüntüsü; block: {box(px), type, color, lines}
-     others: aynı parçadaki diğer blokların kutuları.
-     Dönüş: null (kutuda yazı yok) ya da {mode, box, patch, color, bg, glyph, area}
-     area: yerleşim için satır satır kullanılabilir yarı genişlik. */
-  function analyze(img, block, others = []) {
-    const { data, width, height } = img;
-    const box = clampBox(block.box, width, height);
+  const letters = (t) => (t.match(/[\p{L}\p{N}]/gu) || []).length;
+  const gap1 = (a0, a1, b0, b1) => Math.max(0, Math.max(a0, b0) - Math.min(a1, b1));
+  const share01 = (a0, a1, b0, b1) => (Math.min(a1, b1) - Math.max(a0, b0)) / Math.max(1, Math.min(a1 - a0, b1 - b0));
+  const union = (list) => ({
+    x0: Math.min(...list.map((c) => c.x0)), y0: Math.min(...list.map((c) => c.y0)),
+    x1: Math.max(...list.map((c) => c.x1)), y1: Math.max(...list.map((c) => c.y1)),
+  });
+  function groups(n, link) {
+    const p = Array.from({ length: n }, (_, i) => i);
+    const root = (i) => { while (p[i] !== i) i = p[i] = p[p[i]]; return i; };
+    link((i, j) => { p[root(i)] = root(j); });
+    const m = new Map();
+    for (let i = 0; i < n; i++) { const r = root(i); if (!m.has(r)) m.set(r, []); m.get(r).push(i); }
+    return [...m.values()];
+  }
+
+  /* Modelin kutusu birkaç satır kayık ya da dar gelebilir; yalnızca ipucudur.
+     Çevredeki harfler satırlara, satırlar paragraflara toplanır; özgün metnin harf
+     sayısına ve kutunun yerine en çok uyan paragraf BÜTÜN olarak seçilir. */
+  function locate(img, box, bg, block, claimed, near) {
     const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
-    if (bw < 6 || bh < 6) return null;
+    let win = clampBox(grow(box, Math.max(110, bw * 0.7), Math.max(110, bh * 1.4)), img.width, img.height);
+    // Bulunan yazı pencere kenarına dayanıyorsa satırın devamı dışarıda kalmış olabilir: genişlet.
+    for (let k = 0; ; k++) {
+      const hit = search(img, box, bg, block, claimed, near, win);
+      if (!hit || k === 4) return hit;
+      const b = union(hit.lines), m = quantile(hit.lines.map((l) => l.h), 0.5) * 2.5;
+      const next = clampBox({
+        x0: win.x0 - (b.x0 < m ? 200 : 0), y0: win.y0 - (b.y0 < m ? 120 : 0),
+        x1: win.x1 + (b.x1 > hit.ww - m ? 200 : 0), y1: win.y1 + (b.y1 > hit.wh - m ? 120 : 0),
+      }, img.width, img.height);
+      if (next.x0 === win.x0 && next.y0 === win.y0 && next.x1 === win.x1 && next.y1 === win.y1) return hit;
+      win = next;
+    }
+  }
+
+  function search(img, box, bg, block, claimed, near, win) {
+    const { data, width, height } = img;
+    const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
+    const ww = win.x1 - win.x0, wh = win.y1 - win.y0;
+    const dev = (i) => Math.max(Math.abs(data[i] - bg[0]), Math.abs(data[i + 1] - bg[1]), Math.abs(data[i + 2] - bg[2]));
+    const ink = new Uint8Array(ww * wh);
+    for (let y = 0; y < wh; y++) for (let x = 0; x < ww; x++) if (dev(((y + win.y0) * width + x + win.x0) * 4) > TOL) ink[y * ww + x] = 1;
+    const { label, list } = components(ink, ww, wh);
+    const local = { x0: box.x0 - win.x0, y0: box.y0 - win.y0, x1: box.x1 - win.x0, y1: box.y1 - win.y0 };
+    const taken = claimed.map((o) => ({ x0: o.x0 - win.x0 - 3, y0: o.y0 - win.y0 - 3, x1: o.x1 - win.x0 + 3, y1: o.y1 - win.y0 + 3 }));
+    const cut = (c) => (c.x0 === 0 && win.x0 > 0) || (c.y0 === 0 && win.y0 > 0) || (c.x1 === ww && win.x1 < width) || (c.y1 === wh && win.y1 < height);
+    const free = list.filter((c) => {
+      const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+      return !cut(c) && !taken.some((t) => cx > t.x0 && cx < t.x1 && cy > t.y0 && cy < t.y1);
+    });
+    const maxH = Math.max(140, bh * 0.8);
+    const glyphs = free.filter((c) => {
+      const w = c.x1 - c.x0, h = c.y1 - c.y0;
+      return h >= 8 && h <= maxH && w <= h * 9 && c.n >= 12 && c.n / (w * h) > 0.1;
+    }).sort((p, q) => p.x0 - q.x0);
+    // Bu kadar çok öbek yazı değil, taramalı çizimdir; tek tek karşılaştırmak sayfayı dondurur.
+    if (glyphs.length > 1200) return null;
+    const isGlyph = new Uint8Array(list.length + 1);
+    for (const c of free) if (c.y1 - c.y0 <= maxH && c.x1 - c.x0 <= maxH * 3) isGlyph[c.id] = 1;
+    // İki öbek arasında balon çizgisi veya çizim var mı?
+    const wall = (xa, ya, xb, yb) => {
+      const n = Math.max(Math.abs(xb - xa), Math.abs(yb - ya));
+      for (let k = 0; k <= n; k++) {
+        const id = label[Math.round(ya + ((yb - ya) * k) / Math.max(1, n)) * ww + Math.round(xa + ((xb - xa) * k) / Math.max(1, n))];
+        if (id && !isGlyph[id]) return true;
+      }
+      return false;
+    };
+
+    // Tire, üç nokta gibi alçak işaretler iki öbeği aynı satırda bağlar ("EP 50 - UNDER").
+    const small = free.filter((c) => c.n >= 4 && c.x1 - c.x0 <= maxH && !glyphs.includes(c));
+    const bridge = (p, q, h) => small.length < 1500 && q.x0 > p.x1 && q.x0 - p.x1 <= h * 3 && small.some((c) =>
+      c.x0 >= p.x1 - 2 && c.x1 <= q.x0 + 2 && c.x0 - p.x1 <= h * 1.3 && q.x0 - c.x1 <= h * 1.3 && c.y0 >= Math.min(p.y0, q.y0) - 2 && c.y1 <= Math.max(p.y1, q.y1) + h * 0.3);
+    const lines = groups(glyphs.length, (join) => {
+      for (let i = 0; i < glyphs.length; i++) for (let j = i + 1; j < glyphs.length; j++) {
+        const [p, q] = [glyphs[i], glyphs[j]];
+        const hp = p.y1 - p.y0, hq = q.y1 - q.y0, h = Math.max(hp, hq);
+        if (q.x0 - p.x0 > maxH * 11) break;
+        if (Math.min(hp, hq) / h < 0.45 || share01(p.y0, p.y1, q.y0, q.y1) < 0.5) continue;
+        if (gap1(p.x0, p.x1, q.x0, q.x1) > h * 1.15 && !bridge(p, q, h)) continue;
+        const y = Math.round((Math.max(p.y0, q.y0) + Math.min(p.y1, q.y1)) / 2);
+        if (q.x0 > p.x1 && wall(p.x1, y, q.x0 - 1, y)) continue;
+        join(i, j);
+      }
+    }).map((g) => {
+      const comps = g.map((i) => glyphs[i]);
+      const h = quantile(comps.map((c) => c.y1 - c.y0), 0.6);
+      return { ...union(comps), comps, h, n: comps.filter((c) => c.y1 - c.y0 > h * 0.55).length };
+    });
+    if (!lines.length) return null;
+
+    const paras = groups(lines.length, (join) => {
+      for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+        const [p, q] = lines[i].y0 <= lines[j].y0 ? [lines[i], lines[j]] : [lines[j], lines[i]];
+        const h = Math.max(p.h, q.h);
+        if (Math.min(p.h, q.h) / h < 0.6 || q.y0 - p.y1 > h * 1.15 || share01(p.x0, p.x1, q.x0, q.x1) < 0.3) continue;
+        const x = Math.round((Math.max(p.x0, q.x0) + Math.min(p.x1, q.x1)) / 2);
+        if (q.y0 > p.y1 && wall(x, p.y1, x, q.y0 - 1)) continue;
+        join(i, j);
+      }
+    }).map((g) => g.map((i) => lines[i]).sort((p, q) => p.y0 - q.y0));
+
+    const rivals = near.map((o) => ({ want: letters(o.original || ''), x0: o.box.x0 - win.x0, y0: o.box.y0 - win.y0, x1: o.box.x1 - win.x0, y1: o.box.y1 - win.y0 }));
+    const want = letters(block.original || '');
+    const count = (ls) => ls.reduce((a, l) => a + l.n, 0);
+    const rate = (ls) => {
+      const b = union(ls), n = count(ls), h = quantile(ls.map((l) => l.h), 0.5);
+      const d = Math.hypot(gap1(b.x0, b.x1, local.x0, local.x1), gap1(b.y0, b.y1, local.y0, local.y1));
+      const ov = W.overlap(b, local);
+      const cover = (ov * Math.min((b.x1 - b.x0) * (b.y1 - b.y0), bw * bh)) / (bw * bh); // kutunun ne kadarı bu yazı
+      const r = want ? Math.min(n, want) / Math.max(n, want) : 0.5;
+      const rel = h / (bh / Math.max(1, block.lines || 1));
+      if (d > h * 3.5 || rel < 0.25 || rel > 4 || (r < 0.4 && cover < 0.5) || (!want && cover < 0.3)) return -1;
+      // Kutu bu yazıya değmiyor ama başka bir bloğun kutusu ve harf sayısı uyuyorsa yazı onundur.
+      if (ov < 0.05 && rivals.some((o) => W.overlap(b, o) > 0.3 && Math.min(n, o.want) / Math.max(n, o.want) >= r)) return -1;
+      return r * 0.5 + ov * 0.3 + (1 - d / (h * 3.5)) * 0.1 + (block.lines > 1 && ls.length === block.lines ? 0.1 : 0);
+    };
+    // Zemin gerçekten düz mü? Yazının hemen çevresi zemin renginde olmalı.
+    const flat = (ls) => {
+      const b = union(ls), o = clampBox(grow(b, 4), ww, wh);
+      let n = 0, all = 0, inside = 0, foreign = 0;
+      for (let y = o.y0; y < o.y1; y++) for (let x = o.x0; x < o.x1; x++) {
+        const id = label[y * ww + x];
+        if (x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1) { if (!id) inside++; else if (!isGlyph[id]) foreign++; continue; }
+        all++; if (!id) n++;
+      }
+      const size = (b.x1 - b.x0) * (b.y1 - b.y0);
+      return (!all || n / all >= 0.7) && inside / size >= 0.2 && foreign / size < 0.05;
+    };
+    let best = null;
+    for (const p of paras) {
+      const tries = [p];
+      // Paragraf fazlaysa (altındaki başka satır bitişikse) uyan satır aralığını ara.
+      if (want && count(p) > want * 1.15) for (let i = 0; i < p.length; i++) for (let j = i; j < p.length; j++) if (j - i + 1 < p.length) tries.push(p.slice(i, j + 1));
+      for (const t of tries) { const s = rate(t); if (s > 0 && (!best || s > best.score) && flat(t)) best = { score: s, lines: t }; }
+    }
+    if (!best) return null;
+    // Metin eksikse aynı satırda, biraz uzakta duran öbekleri de al (geniş sözcük araları).
+    for (const l of lines) {
+      if (!want || best.lines.includes(l) || count(best.lines) + l.n > want * 1.15) continue;
+      const m = best.lines.find((b) => share01(b.y0, b.y1, l.y0, l.y1) > 0.6 && Math.min(b.h, l.h) / Math.max(b.h, l.h) > 0.6 && gap1(b.x0, b.x1, l.x0, l.x1) <= b.h * 2.6);
+      if (!m) continue;
+      const y = Math.round((Math.max(m.y0, l.y0) + Math.min(m.y1, l.y1)) / 2);
+      const [a, b] = l.x0 > m.x1 ? [m.x1, l.x0 - 1] : [l.x1, m.x0 - 1];
+      if (b <= a || !wall(a, y, b, y)) best.lines = [...best.lines, l];
+    }
+    // Balon iki ayrı öbekse ve metin eksik kalıyorsa duvarla ayrılmamış yakın paragrafı da al.
+    for (let more = true; more && want && count(best.lines) < want * 0.75;) {
+      more = false;
+      const b = union(best.lines), h = quantile(best.lines.map((l) => l.h), 0.5), n = count(best.lines);
+      for (const p of paras) {
+        if (best.lines.includes(p[0]) || p.some((l) => best.lines.includes(l))) continue;
+        const q = union(p);
+        if (gap1(b.y0, b.y1, q.y0, q.y1) > h * 3 || share01(b.x0, b.x1, q.x0, q.x1) < 0.3 || n + count(p) > want * 1.25 || !flat(p)) continue;
+        const x = Math.round((Math.max(b.x0, q.x0) + Math.min(b.x1, q.x1)) / 2);
+        const [y0, y1] = q.y0 >= b.y1 ? [b.y1, q.y0 - 1] : [q.y1, b.y0 - 1];
+        if (y1 > y0 && wall(x, y0, x, y1)) continue;
+        best.lines = [...best.lines, ...p]; more = true; break;
+      }
+    }
+    // Nokta, ünlem, kesme, i noktası gibi küçük parçaları satırlarına ekle.
+    const text = new Set(best.lines.flatMap((l) => l.comps));
+    for (let pass = 0; pass < 4; pass++) for (const c of free) {
+      if (text.has(c)) continue;
+      const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+      for (const l of best.lines) {
+        if (c.y1 - c.y0 > l.h * 1.5 || c.x1 - c.x0 > l.h * 1.5) continue;
+        if (cy < l.y0 - l.h * 0.45 || cy > l.y1 + l.h * 0.35 || cx < l.x0 - l.h * 0.9 || cx > l.x1 + l.h * 0.9) continue;
+        text.add(c); l.x0 = Math.min(l.x0, c.x0); l.x1 = Math.max(l.x1, c.x1);
+        break;
+      }
+    }
+    return { score: best.score, lines: best.lines, text, win, ww, wh, label, list, dev, bg };
+  }
+
+  // Yedek yol: yalnızca modelin kutusunun içindeki harfleri toplar.
+  function inBox(img, block, box, others) {
+    const { data, width, height } = img;
+    const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
     const lineH = bh / Math.max(1, block.lines || 1);
     let bg;
     const dev = (i) => Math.max(Math.abs(data[i] - bg[0]), Math.abs(data[i + 1] - bg[1]), Math.abs(data[i + 2] - bg[2]));
@@ -107,7 +278,7 @@
     if (!(share(ring, box) >= 0.6 && share(box) >= 0.3)) {
       bg = dominant(img, box);
       // Kutunun içindeki baskın renk çevresinde yoksa o zemin değil, dolgun harflerin rengidir.
-      if (share(box) < 0.45 || share(ring, box) < 0.3) return overlay(img, block, box, bg, lineH);
+      if (share(box) < 0.45 || share(ring, box) < 0.3) return null;
     }
 
     // --- Harfleri bul ---
@@ -121,14 +292,14 @@
       if (dev(((y + win.y0) * width + x + win.x0) * 4) > TOL) ink[y * ww + x] = 1;
     }
     const { label, list } = components(ink, ww, wh);
-    const inBox = new Uint32Array(list.length + 1);
+    const own = new Uint32Array(list.length + 1);
     const inOther = new Uint32Array(list.length + 1);
     const hits = others.map((o) => clampBox(o, width, height));
     for (let y = 0; y < wh; y++) for (let x = 0; x < ww; x++) {
       const id = label[y * ww + x];
       if (!id) continue;
       const X = x + win.x0, Y = y + win.y0;
-      if (X >= box.x0 && X < box.x1 && Y >= box.y0 && Y < box.y1) inBox[id]++;
+      if (X >= box.x0 && X < box.x1 && Y >= box.y0 && Y < box.y1) own[id]++;
       else if (hits.some((o) => X >= o.x0 && X < o.x1 && Y >= o.y0 && Y < o.y1)) inOther[id]++;
     }
     const canvasEdge = (c) =>
@@ -140,9 +311,9 @@
     const text = new Set();
     for (const c of list) {
       if (canvasEdge(c) || isFrame(c) || c.y1 - c.y0 > lineH * 2.2) continue;
-      if (inBox[c.id] / c.n >= 0.5) text.add(c);
+      if (own[c.id] / c.n >= 0.5) text.add(c);
     }
-    if (!text.size) return null;
+    if (!text.size || text.size > 1200) return null; // çok fazla öbek: yazı değil, taramalı çizim
     // Kutu dar geldiyse aynı satırda, aynı boyda devam eden harfleri de al.
     const heights = [...text].map((c) => c.y1 - c.y0).filter((v) => v > lineH * 0.25);
     const glyph = heights.length ? quantile(heights, 0.6) : lineH * 0.6;
@@ -159,39 +330,25 @@
         }
       }
     }
-    // A tightly cropped or shifted OCR box can miss whole words/lines.
-    // Use the actual closed, flat balloon interior, not just OCR coordinates.
-    if (balloon && share(box) > 0.5) {
-      const region = enclosedInterior(ink, ww, wh, box, win);
-      if (region && !hits.some(o => {
-        const x = Math.round((o.x0 + o.x1)/2 - win.x0), y = Math.round((o.y0 + o.y1)/2 - win.y0);
-        return y >= 0 && y < wh && x > region.left[y] && x < region.right[y];
-      })) {
-        for (const c of list) {
-          if (text.has(c) || canvasEdge(c) || inOther[c.id] || isFrame(c)) continue;
-          const ch = c.y1-c.y0, cw = c.x1-c.x0;
-          if (ch > glyph*2.0 || cw > glyph*5 || c.n < 2) continue;
-          let inside = true;
-          for (let y=c.y0; y<c.y1; y++) {
-            if (c.x0 <= region.left[y]+2 || c.x1 >= region.right[y]-1) { inside=false; break; }
-          }
-          if (inside) text.add(c);
-        }
-      }
-    }
+    let ownInk = 0, foreign = 0;
+    for (const c of list) if (text.has(c)) ownInk += c.n; else foreign += own[c.id];
+    if (ownInk < bw * bh * 0.01 || foreign > ownInk * 0.6) return null;
+    return { text, win, ww, wh, label, list, dev, bg, heights: heights.length ? heights : [glyph] };
+  }
+
+  // Bulunan harflerden silme maskesini, yazı rengini ve yerleşim alanını çıkarır.
+  function build(img, block, hit, claimed) {
+    const { data, width, height } = img;
+    const { text, win, ww, wh, label, list, dev, bg, heights } = hit;
+    const glyph = quantile(heights, 0.5);
+    const hits = claimed.map((o) => clampBox(o, width, height));
     const tb = { x0: ww, y0: wh, x1: 0, y1: 0 };
-    let inkCount = 0;
     const isText = new Uint8Array(list.length + 1);
     for (const c of text) {
-      isText[c.id] = 1; inkCount += c.n;
+      isText[c.id] = 1;
       tb.x0 = Math.min(tb.x0, c.x0); tb.y0 = Math.min(tb.y0, c.y0);
       tb.x1 = Math.max(tb.x1, c.x1); tb.y1 = Math.max(tb.y1, c.y1);
     }
-    if (inkCount < bw * bh * 0.01) return null;
-    // Kutudaki mürekkebin çoğu çizimse (yazı çizime değiyorsa) silme; katman göster.
-    let foreign = 0;
-    for (const c of list) if (!isText[c.id]) foreign += inBox[c.id];
-    if (foreign > inkCount * 0.6) return overlay(img, block, box, bg, lineH);
 
     // --- Maske: harfler + kenar yumuşatma payı ---
     const r = Math.max(2, Math.round(glyph * 0.1));
@@ -237,12 +394,77 @@
       patch: { x: p.x0 + win.x0, y: p.y0 + win.y0, w: pw, h: ph, rgba },
       bg: hex(bg),
       color: hex(color),
-      glyph: quantile(heights.length ? heights : [glyph], 0.8),
+      glyph: quantile(heights, 0.8),
+      partial: !!hit.partial,
       area: freeArea(img, block, abs, hits, dev, (X, Y) => {
         const x = X - win.x0, y = Y - win.y0;
         return x >= 0 && y >= 0 && x < ww && y < wh && isText[label[y * ww + x]] === 1;
       }, glyph),
     };
+  }
+
+  /* Kapalı balonda, tanınan yazıya ait olmayan harfler kalmış mı? Kalanlar silinecek kümeye
+     katılır; sayıları çoksa çeviri eksik demektir ve ikinci bakış istenir (partial). */
+  function sweep(img, block, hit, near) {
+    if (!['speech', 'thought', 'narration', 'system'].includes(block.type)) return;
+    const { text, win, ww, wh, label, list, heights } = hit;
+    const ink = new Uint8Array(ww * wh);
+    for (let i = 0; i < ink.length; i++) if (label[i]) ink[i] = 1;
+    const b = union([...text]);
+    const box = { x0: b.x0 + win.x0, y0: b.y0 + win.y0, x1: b.x1 + win.x0, y1: b.y1 + win.y0 };
+    const region = enclosedInterior(ink, ww, wh, box, win);
+    if (!region) return;
+    const inside = (c) => {
+      for (let y = c.y0; y < c.y1; y++) if (c.x0 <= region.left[y] + 2 || c.x1 >= region.right[y] - 1) return false;
+      return true;
+    };
+    // Aynı alanda başka bir yazı daha varsa kalan harfler onundur.
+    if (near.some(({ box: o }) => {
+      const x = Math.round((o.x0 + o.x1) / 2 - win.x0), y = Math.round((o.y0 + o.y1) / 2 - win.y0);
+      return y >= 0 && y < wh && x > region.left[y] && x < region.right[y];
+    })) return;
+    const glyph = quantile(heights, 0.5);
+    let extra = 0;
+    for (const c of list) {
+      const h = c.y1 - c.y0, w = c.x1 - c.x0;
+      if (text.has(c) || h > glyph * 2 || w > glyph * 5 || c.n < 2 || !inside(c)) continue;
+      text.add(c);
+      if (h > glyph * 0.6) extra++;
+    }
+    hit.partial = extra > Math.max(3, letters(block.original || '') * 0.25);
+  }
+
+  /* img: {data,width,height} parça görüntüsü; block: {box(px), type, original, lines}
+     claimed: aynı parçada yerleştirilmiş yazıların gerçek kutuları; near: modelin verdiği diğer bloklar ({box, original}).
+     Dönüş: null (yazı bulunamadı) ya da {mode, box, patch, color, bg, glyph, area, partial}
+     area: yerleşim için satır satır kullanılabilir yarı genişlik. */
+  function analyze(img, block, claimed = [], near = []) {
+    const { data, width, height } = img;
+    const box = clampBox(block.box, width, height);
+    const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
+    if (bw < 6 || bh < 6) return null;
+    const ring = clampBox(grow(box, 6), width, height);
+    const wide = clampBox(grow(box, bw * 0.3, Math.max(40, bh * 0.8)), width, height);
+    const bgs = [];
+    for (const c of [dominant(img, ring, box), dominant(img, box), dominant(img, wide)]) {
+      if (!bgs.some((b) => Math.max(...b.map((v, i) => Math.abs(v - c[i]))) < 30)) bgs.push(c);
+    }
+    let hit = null;
+    for (const c of bgs) { const l = locate(img, box, c, block, claimed, near); if (l && (!hit || l.score > hit.score)) hit = l; }
+    if (hit) {
+      hit.heights = hit.lines.map((l) => l.h);
+      sweep(img, block, hit, near);
+      return build(img, block, hit, claimed);
+    }
+    // Paragraf bulunamadı: çok küçük ya da seyrek harfler için kutunun içine bak.
+    const inner = inBox(img, block, box, claimed);
+    if (inner?.text) return build(img, block, inner, claimed);
+    // Düz zeminde yazı yoksa kutu yanlış yerdedir: dokunma. Karmaşık zeminde katman göster.
+    const same = (c, i) => Math.max(Math.abs(data[i] - c[0]), Math.abs(data[i + 1] - c[1]), Math.abs(data[i + 2] - c[2])) <= TOL;
+    let n = 0;
+    for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) if (same(bgs[0], (y * width + x) * 4)) n++;
+    if (n / (bw * bh) > 0.85 || claimed.some((o) => W.overlap(o, box) > 0.3)) return null;
+    return overlay(img, block, box, dominant(img, box), bh / Math.max(1, block.lines || 1));
   }
 
   // Flood only background connected to the recognized lettering.
@@ -370,7 +592,7 @@
   function isBlank(img) {
     const { data, width, height } = img;
     const lo = [255, 255, 255], hi = [0, 0, 0];
-    for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const i = (y * width + x) * 4;
       for (let c = 0; c < 3; c++) { if (data[i + c] < lo[c]) lo[c] = data[i + c]; if (data[i + c] > hi[c]) hi[c] = data[i + c]; }
       if (hi[0] - lo[0] > 24 || hi[1] - lo[1] > 24 || hi[2] - lo[2] > 24) return false;
@@ -378,48 +600,50 @@
     return true;
   }
 
-  // Cheap, conservative second-look hint: several aligned dark glyphs on a light
-  // background outside all returned OCR boxes. Not an OCR engine.
-  function missingText(img, blocks) {
-    const {data,width,height}=img;
-    const step=Math.max(1, Math.ceil(width/640));
-    const w=Math.floor(width/step), h=Math.floor(height/step);
-    if(w*h>1800000) return false;
-    const ink=new Uint8Array(w*h);
-    for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
-      const i=(y*step*width+x*step)*4;
-      if(Math.max(data[i],data[i+1],data[i+2])<130) ink[y*w+x]=1;
+  /* Çevrilmiş kutuların dışında, yan yana dizilmiş harfe benzeyen en az beş öbek var mı?
+     OCR değildir; yalnızca ikinci bakış istemeye değer mi diye bakar. y0-y1: parçanın kendi bölümü. */
+  function missingText(img, blocks, y0 = 0, y1 = img.height) {
+    const { data, width, height } = img;
+    const step = Math.max(1, Math.ceil(width / 1000));
+    const w = Math.floor(width / step), h = Math.floor(height / step);
+    if (w * h > 3000000) return false;
+    const gray = new Uint8Array(w * h);
+    for (let k = 0; k < w * h; k++) {
+      const i = (((k / w) | 0) * step * width + (k % w) * step) * 4;
+      gray[k] = (data[i] * 3 + data[i + 1] * 6 + data[i + 2]) / 10;
     }
-    const {list}=components(ink,w,h);
-    const rows=new Map();
-    for(const c of list) {
-      const cw=c.x1-c.x0,ch=c.y1-c.y0;
-      if(c.edge||ch<5||ch>34||cw<2||cw>ch*1.7||c.n<6||c.n/(cw*ch)<0.12) continue;
-      const x=(c.x0+c.x1)*step/2,y=(c.y0+c.y1)*step/2;
-      // Give detected boxes generous slack: remnants are handled by balloon cleanup.
-      if(blocks.some(b=>x>=b.x0-40*step&&x<=b.x1+40*step&&y>=b.y0-28*step&&y<=b.y1+28*step)) continue;
-      let light=0,total=0;
-      for(let yy=Math.max(0,c.y0-3);yy<Math.min(h,c.y1+3);yy++)
-        for(let xx=Math.max(0,c.x0-3);xx<Math.min(w,c.x1+3);xx++) {
-          if(xx>=c.x0&&xx<c.x1&&yy>=c.y0&&yy<c.y1) continue;
-          const i=(yy*step*width+xx*step)*4;total++;
-          if(Math.min(data[i],data[i+1],data[i+2])>200) light++;
+    const seen = (isInk, isGround) => {
+      const ink = new Uint8Array(w * h);
+      for (let k = 0; k < ink.length; k++) if (isInk(k)) ink[k] = 1;
+      const rows = new Map();
+      for (const c of components(ink, w, h).list) {
+        const cw = c.x1 - c.x0, ch = c.y1 - c.y0;
+        if (c.edge || ch < 8 / step || ch > 64 / step || cw < 2 || cw > ch * 1.7 || c.n < 6 || c.n / (cw * ch) < 0.12) continue;
+        const x = ((c.x0 + c.x1) * step) / 2, y = ((c.y0 + c.y1) * step) / 2;
+        if (y < y0 || y > y1 || blocks.some((b) => x >= b.x0 - 24 && x <= b.x1 + 24 && y >= b.y0 - 18 && y <= b.y1 + 18)) continue;
+        let ground = 0, total = 0;
+        for (let yy = Math.max(0, c.y0 - 3); yy < Math.min(h, c.y1 + 3); yy++) for (let xx = Math.max(0, c.x0 - 3); xx < Math.min(w, c.x1 + 3); xx++) {
+          if (xx >= c.x0 && xx < c.x1 && yy >= c.y0 && yy < c.y1) continue;
+          total++;
+          if (isGround(yy * w + xx)) ground++;
         }
-      if(light/total<0.7)continue;
-      const row=Math.round(c.y1/5);
-      if(!rows.has(row))rows.set(row,[]);
-      rows.get(row).push(c);
-    }
-    for(const [row,cs] of rows) {
-      const line=[...cs,...(rows.get(row+1)||[])].sort((a,b)=>a.x0-b.x0);
-      let count=1;
-      for(let i=1;i<line.length;i++){
-        const a=line[i-1],b=line[i],ah=a.y1-a.y0,bh=b.y1-b.y0;
-        count=(b.x0-a.x1<=Math.max(ah,bh)*1.5&&b.x0>=a.x0&&Math.min(ah,bh)>=Math.max(ah,bh)*0.6)?count+1:1;
-        if(count>=5)return true;
+        if (ground / total < 0.7) continue;
+        const row = Math.round(c.y1 / 6);
+        if (!rows.has(row)) rows.set(row, []);
+        rows.get(row).push(c);
       }
-    }
-    return false;
+      for (const [row, cs] of rows) {
+        const line = [...cs, ...(rows.get(row + 1) || [])].sort((a, b) => a.x0 - b.x0);
+        let count = 1;
+        for (let i = 1; i < line.length; i++) {
+          const a = line[i - 1], b = line[i], ah = a.y1 - a.y0, bh = b.y1 - b.y0;
+          count = b.x0 - a.x1 <= Math.max(ah, bh) * 1.5 && b.x0 >= a.x0 && Math.min(ah, bh) >= Math.max(ah, bh) * 0.6 ? count + 1 : 1;
+          if (count >= 5) return true;
+        }
+      }
+      return false;
+    };
+    return seen((k) => gray[k] < 135, (k) => gray[k] > 200) || seen((k) => gray[k] > 175, (k) => gray[k] < 100);
   }
   Object.assign(W, { analyze, isBlank, contrast, unhex, missingText });
 })();

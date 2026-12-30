@@ -8,7 +8,7 @@
   const AHEAD = 7;         // isteği doldurmak için en çok bu kadar ekran ileriye bakılır
   const MAX_JOBS = 3;
   const PER_REQUEST = 3;     // bir istekte en çok kaç parça
-  const LOW = 0.35;           // bunun altındaki güvende orijinal korunur
+  const LOW = 0.2;            // bunun altındaki güvende orijinal korunur; 0.75 altı turuncu nokta alır
   const SEND_WIDTH = 1200;
 
   const S = {
@@ -68,6 +68,7 @@
     if (e && e.url === it.url) return e;
     const size = sizeOf(it);
     if (!size) return null;
+    if (e) S.layer.drop(it.el); // okuyucu aynı öğeye başka görsel koymuş: eski yazılar kalmasın
     const [prev, next] = [items[i - 1], items[i + 1]];
     const hasPrev = touching(prev, it) && !!sizeOf(prev), hasNext = touching(it, next) && !!sizeOf(next);
     e = { url: it.url, w: size[0], h: size[1] };
@@ -96,10 +97,10 @@
       const bh = (b.height * w) / b.width;
       put(b, n === c.prev ? -bh : h, bh);
     }
-    c.pixels = g.getImageData(0, 0, w, canvas.height);
-    const d = await crypto.subtle.digest('SHA-256', c.pixels.data);
-    c.hash = `${w}x${canvas.height}:` + Array.from(new Uint8Array(d), (v) => v.toString(16).padStart(2, '0')).join('');
-    c.canvas = canvas;
+    const pixels = g.getImageData(0, 0, w, canvas.height);
+    const d = await crypto.subtle.digest('SHA-256', pixels.data);
+    const hash = `${w}x${canvas.height}:` + Array.from(new Uint8Array(d), (v) => v.toString(16).padStart(2, '0')).join('');
+    return { pixels, hash, canvas };
   }
 
   async function encode(c) {
@@ -122,31 +123,81 @@
   }
 
   // ---- Sonucu yerleştirme --------------------------------------------------
-  function apply(c, res, finish = true) {
+  const usable = (b) => b.translation && b.confidence >= LOW && !W.isEcho(b.original, b.translation);
+  // Yazı parçanın kesik kenarına dayanıyorsa bütünü komşu parçadadır.
+  const cutOff = (c, box) => (c.y0 !== 0 && box.y0 < 4) || (c.y1 !== c.entry.h && box.y1 > c.pixels.height - 4);
+
+  /* Yanıttaki yazıları yerleştirir. c.placed: yeri bulunan yazılar, c.low: çevrilemeden kalanlar
+     (ikisi de parça koordinatında). second: ikinci bakışın yanıtı; yerleşmiş yazı yinelenmez. */
+  function apply(c, res, second = false) {
     const { w, h } = c.entry;
-    const H = c.pixels.height;
-    const all = res.blocks.map((b) => ({ ...b, box: W.toPixels(b.box, w, H), lines: b.original.split('\n').length }));
-    const said = [];
+    const all = res.blocks.map((b) => ({ ...b, box: W.toPixels(b.box, w, c.pixels.height), lines: b.original.split('\n').length }));
     for (const b of all) {
-      const mid = (b.box.y0 + b.box.y1) / 2 + c.y0;
-      if (mid < c.core0 - 12 || mid >= c.core1 + 12) continue; // komşu parçanın işi
-      if (!b.translation || b.confidence < LOW) { S.counts.low++; continue; }
-      const a = W.analyze(c.pixels, b, all.filter((o) => o !== b).map((o) => o.box));
-      if (!a) { S.counts.low++; continue; } // kutuda yazı yok: konum güvenilmez
+      if (cutOff(c, b.box)) continue;
+      const twin = c.placed.find((o) => W.sameText(o, b) || (second && W.sameBlock(o, b)));
+      if (twin && !(second && twin.partial && b.original.length > twin.original.length * 1.1)) continue;
+      const leave = () => { if (!c.low.some((o) => W.sameText(o, b))) c.low.push({ box: b.box, original: b.original, sure: b.confidence >= LOW }); };
+      if (!usable(b)) { leave(); continue; }
+      const a = W.analyze(c.pixels, b, c.placed.filter((o) => o !== twin).map((o) => o.box), all.filter((o) => o !== b));
+      if (!a) { leave(); continue; } // yazının yeri bulunamadı: yanlış yeri bozma
+      if (cutOff(c, a.box)) continue;
+      c.low = c.low.filter((o) => !W.sameText(o, b) && W.overlap(o.box, a.box) < 0.3);
+      const seat = { box: a.box, original: b.original, partial: a.partial };
       const up = (v) => ({ ...v, y0: v.y0 + c.y0, y1: v.y1 + c.y0 });
       const block = {
         ...b, ...a, box: up(a.box),
         patch: a.patch && { ...a.patch, y: a.patch.y + c.y0 },
         area: { ...up(a.area), cy: a.area.cy + c.y0, top: a.area.top + c.y0 },
       };
-      if (S.layer.has(c.it.el, w, h, block)) continue;
-      if (S.layer.add(c.it.el, w, h, block, S.cfg.fontScale)) S.counts.blocks++;
-      else S.counts.nofit++;
-      said.push({ en: b.original.replace(/\s+/g, ' '), tr: b.translation });
+      // Sınırdaki yazıyı, ortası hangi parçadaysa o yerleştirir; o parça yazıyı görmemişse bu parça.
+      const mid = (block.box.y0 + block.box.y1) / 2;
+      const side = mid < c.core0 ? -1 : mid >= c.core1 ? 1 : 0;
+      if (!side) {
+        seat.item = put(c, block, twin?.item);
+        if (twin && !seat.item) continue; // tamamı sığmadı: ilk bakıştaki çeviri kalsın
+      }
+      if (twin) { // ilk bakışta balonun yalnızca bir bölümü okunmuştu
+        c.placed = c.placed.filter((o) => o !== twin);
+        c.spare = c.spare.filter((o) => o.seat !== twin);
+      }
+      c.placed.push(seat);
+      if (side) c.spare.push({ side, block, seat });
     }
-    S.lines.set(c.order, [...(S.lines.get(c.order) || []), ...said]);
     for (const g of res.glossary || []) if (!S.glossary.has(g.source.toLowerCase())) S.glossary.set(g.source.toLowerCase(), g);
-    if (finish) { c.state = 'done'; c.pixels = c.canvas = null; }
+  }
+  // Yazıyı çizer; aynı yazı zaten çizilmişse onu döndürür. old: sığarsa yerine geçilecek eski çizim.
+  function put(c, block, old) {
+    const { w, h } = c.entry;
+    const same = S.layer.find(c.it.el, w, h, block, old);
+    if (same) return same;
+    const item = S.layer.add(c.it.el, w, h, block, S.cfg.fontScale);
+    if (item && old) S.layer.remove(old); else if (item) S.counts.blocks++; else S.counts.nofit++;
+    if (!S.lines.has(c.order)) S.lines.set(c.order, []);
+    S.lines.get(c.order).push({ en: block.original.replace(/\s+/g, ' '), tr: block.translation });
+    return item;
+  }
+  function neighbour(c, side) {
+    const beside = c.entry.list[c.entry.list.indexOf(c) + side];
+    if (beside) return beside;
+    const e = S.chunks.get((side < 0 ? c.prev : c.next)?.el);
+    return e ? e.list.at(side < 0 ? -1 : 0) : null;
+  }
+  // Komşu parça bittiği hâlde sınırdaki yazı yerleşmemişse elde bekleyen yerleştirilir.
+  function useSpares() {
+    for (const e of S.chunks.values()) for (const c of e.list) {
+      if (!c.spare?.length) continue;
+      c.spare = c.spare.filter(({ side, block }) => {
+        const n = neighbour(c, side);
+        const over = n ? n.state === 'done' || n.state === 'failed' || (S.picked && !S.picked.has(n)) : !!S.picked;
+        if (over) put(c, block);
+        return !over;
+      });
+    }
+  }
+  function finish(c) {
+    S.counts.low += c.low?.length || 0;
+    c.state = 'done';
+    c.pixels = c.canvas = c.placed = c.low = null;
   }
 
   const context = (order) => ({
@@ -194,7 +245,7 @@
       const batch = seen.length ? seen.slice(0, 1) : todo.slice(0, PER_REQUEST);
       batch.forEach((c) => (c.state = 'busy'));
       S.jobs++;
-      work(batch, run).finally(() => { S.jobs--; badge(); schedule(); });
+      work(batch, run).finally(() => { S.jobs--; if (S.layer) useSpares(); badge(); schedule(); });
     }
     if (!S.jobs && !wanted().some(c => c.state === 'new' && c.near)) pumpText(run);
     badge();
@@ -204,25 +255,27 @@
     try {
       const ready = [];
       await Promise.all(batch.map(async (c) => {
-        try {
-          await compose(c);
-          if (W.isBlank(c.pixels)) { c.state = 'done'; c.pixels = c.canvas = null; } else ready.push(c);
-        } catch {
-          fail(c, 'Bu sitenin görselleri okunamadı.');
-        }
+        let r;
+        try { r = await compose(c); } catch { if (S.run === run) fail(c, 'Bu sitenin görselleri okunamadı.', 2000); return; }
+        if (S.run !== run) return; // bu arada durduruldu veya yeniden başlatıldı
+        Object.assign(c, r, { placed: [], low: [], spare: [] });
+        if (W.isBlank(c.pixels)) finish(c); else ready.push(c);
       }));
+      if (S.run !== run) return;
       if (!ready.length) return;
       ready.sort((a, b) => a.order - b.order);
       const hit = await call('cacheGet', { hashes: ready.map((c) => c.hash), lang: S.lang });
       const miss = [];
       const repairs = [];
-      ready.forEach((c, i) => { if (S.run !== run) return; if (hit[i]) accept(c, hit[i], repairs); else miss.push(c); });
+      if (S.run !== run) return;
+      ready.forEach((c, i) => { if (hit[i]) accept(c, hit[i], repairs); else miss.push(c); });
       if (!miss.length) { await repair(repairs, run); return; }
       if (!live(run)) { release(miss); return; }
       const items = await Promise.all(miss.map(encode));
+      if (!live(run)) { if (S.run === run) release(miss); return; }
       const res = await call('translateImages', { items, lang: S.lang, context: context(miss[0].order) });
       if (S.run !== run) return;
-      miss.forEach((c, i) => (res[i]?.error || !res[i] ? fail(c, res[i]?.error || "Missing response") : accept(c, res[i], repairs)));
+      miss.forEach((c, i) => (res[i]?.error || !res[i] ? fail(c, res[i]?.error || 'Gemini bu parça için yanıt vermedi.') : accept(c, res[i], repairs)));
       await repair(repairs, run);
     } catch (e) {
       if (S.run !== run) return;
@@ -231,46 +284,52 @@
       halt(e);
     }
   }
-  function accept(c,res,repairs) {
-    const boxes = res.blocks.filter(b=>b.translation && b.confidence>=LOW).map(b=>W.toPixels(b.box,c.pixels.width,c.pixels.height));
-    // Only pay for a second look when local evidence suggests an omission.
-    const omitted = res.blocks.some(b=>!b.translation && b.confidence>=0.35) || W.missingText(c.pixels, boxes);
-    apply(c,res,!omitted);
-    if(omitted) repairs.push({c,res});
+  function accept(c, res, repairs) {
+    apply(c, res);
+    // İkinci istek yalnızca çevrilmeden kalan yazı olduğuna dair kanıt varsa gider.
+    const known = [...c.placed, ...c.low.filter((o) => !o.sure)].map((o) => o.box);
+    const missed = c.low.some((o) => o.sure) || c.placed.some((o) => o.partial)
+      || W.missingText(c.pixels, known, c.core0 - c.y0, c.core1 - c.y0);
+    if (missed) repairs.push({ c, res }); else finish(c);
   }
-  async function repair(entries,run) {
-    if(!entries.length || !live(run)) {release(entries.map(e=>e.c));return;}
+  async function repair(entries, run) {
+    if (!entries.length) return;
     try {
-      const hashes=entries.map(e=>e.c.hash+':repair');
-      const cached=await call('cacheGet',{hashes,lang:S.lang});
-      for(let i=0;i<entries.length;i++){
-        const {c,res}=entries[i];
-        if(!live(run)) break;
-        let result=cached[i];
-        if(!result){
-          const item=await encode(c);item.hash=hashes[i];
-          result=(await call('translateImages',{items:[item],lang:S.lang,context:{...context(c.order),
-            repair:res.blocks.map(b=>({box:b.box,original:b.original,translated:!!b.translation}))}}))[0];
+      const hashes = entries.map((e) => e.c.hash + ':repair');
+      const cached = await call('cacheGet', { hashes, lang: S.lang });
+      for (let i = 0; i < entries.length; i++) {
+        const { c, res } = entries[i];
+        let result = cached[i];
+        if (!live(run)) break;
+        if (!result) {
+          const item = { ...(await encode(c)), hash: hashes[i] };
+          if (!live(run)) break;
+          const done = (b) => c.placed.some((o) => !o.partial && o.original === b.original);
+          [result] = await call('translateImages', { items: [item], lang: S.lang, context: { ...context(c.order),
+            repair: res.blocks.map((b) => ({ box: b.box, original: b.original, translated: done(b) })) } });
         }
-        if(!live(run))break;
-        if(result&&!result.error) {
-          const existing=res.blocks.filter(b=>b.translation&&b.confidence>=LOW);
-          const unique=result.blocks.filter(b=>!existing.some(o=>W.sameBlock(
-            {...o,box:W.toPixels(o.box,1000,1000)}, {...b,box:W.toPixels(b.box,1000,1000)})));
-          apply(c,{...result,blocks:unique});
-        } else {c.state='done';c.pixels=c.canvas=null;}
+        if (!live(run)) break;
+        if (result && !result.error) apply(c, result, true);
+        finish(c);
       }
-    } catch(e){
-      if(live(run)) {
-        S.message='Atlanan bazı yazılar yeniden denetlenemedi.';
-        if(e.fatal) halt(e);
-      }
+    } catch (e) {
+      if (S.run === run && e.fatal && e.code !== 'cancelled') halt(e);
     } finally {
-      for(const {c} of entries)if(c.state==='busy'&&S.run===run){c.state='done';c.pixels=c.canvas=null;}
+      // İlk bakışın çevirileri yerinde durur; ikinci bakış tamamlanmadıysa parça bitmiş sayılır.
+      if (S.run === run) for (const { c } of entries) if (c.state === 'busy') finish(c);
     }
   }
   const release = (list) => list.forEach((c) => { if (c.state === 'busy') { c.state = 'new'; c.pixels = c.canvas = null; } });
-  function fail(c, msg) { c.state = 'failed'; c.pixels = c.canvas = null; S.counts.failed++; S.message = msg; }
+  // Geçici hatada parça bir kez kendiliğinden yeniden denenir.
+  function fail(c, msg, wait = 500) {
+    c.pixels = c.canvas = null;
+    if (!c.tried) {
+      c.tried = true; c.state = 'wait';
+      setTimeout(() => { if (c.state === 'wait') { c.state = 'new'; schedule(); } }, wait);
+      return;
+    }
+    c.state = 'failed'; S.counts.failed++; S.message = msg;
+  }
 
   function halt(e) {
     abandon(); // anahtar veya kota hatasında sıradaki istekler de gitmesin
@@ -335,7 +394,7 @@
     }
     // Başarısız parçalar yalnızca kullanıcı yeniden başlatınca bir daha denenir.
     const again = S.phase === 'running'; // sürerken basılırsa giden istekler korunur
-    for (const e of S.chunks.values()) for (const c of e.list) if (c.state === 'failed' || (!again && c.state === 'busy')) c.state = 'new';
+    for (const e of S.chunks.values()) for (const c of e.list) if (c.state === 'failed' || (!again && c.state === 'busy')) { c.state = 'new'; c.tried = false; }
     S.counts.failed = 0;
     if (!again) S.run++;
     S.phase = 'running'; S.message = '';

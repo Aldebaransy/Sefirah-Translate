@@ -74,7 +74,7 @@
     const words = text.split(/\s+/).filter(Boolean);
     if (!words.length) return null;
     const bare = rules.split === 'char';
-    const cut = (w) => (bare ? W.characters(w) : rules.split === 'hyphen' && [...w].length > 5 ? W.syllables(w) : [w]);
+    const cut = (w) => (bare ? W.characters(w) : rules.split === 'hyphen' && [...w].length > 5 ? W.syllables(w) : rules.split === 'any' ? w.match(/.{1,4}/gsu) : [w]);
     const split = words.flatMap((w) => cut(w).map((t, i) => ({ t, w: m.width(t), glue: i > 0, bare })));
     const whole = words.flatMap((w) => (rules.words ? W.cjkWords(w, rules.words) : [w]).map((t, i) => ({ t, w: m.width(t), glue: i > 0, bare })));
     for (let s = max; s >= soft; s *= 0.96) { const r = attempt(whole, area, s, m); if (r) return r; }

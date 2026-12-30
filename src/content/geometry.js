@@ -22,13 +22,19 @@
 
   const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
-  // İki blok aynı yazı mı? Örtüşen parçalardan gelen tekrarları bulur.
+  /* İki blok aynı yazı mı? Örtüşen parçalardan gelen tekrarları bulur. Büyük bir yazının kutusuna
+     düşen kısa bir efekt aynı yazı değildir: metin benzemiyorsa kutular da birbirine yakın olmalı. */
   function sameBlock(a, b) {
     const o = overlap(a.box, b.box);
-    if (o > 0.6) return true;
+    if (o <= 0.15) return false;
     const [p, q] = [norm(a.original), norm(b.original)];
-    return o > 0.15 && p && q && (p.includes(q) || q.includes(p));
+    if (p && q && (p.includes(q) || q.includes(p))) return true;
+    const [m, n] = [area(a.box), area(b.box)];
+    return o > 0.6 && Math.min(m, n) / Math.max(m, n) > 0.5;
   }
+  const sameText = (a, b) => norm(a.original) === norm(b.original) && overlap(a.box, b.box) > 0.15;
+  // Model metni çevirmeden aynen mi döndürdü? Kısa ünlem ve özel adlar aynı kalabilir.
+  const isEcho = (en, tr) => en.trim().split(/\s+/).length >= 3 && norm(en).length >= 10 && norm(en) === norm(tr);
 
   /* Görseli dikey çekirdek parçalara böler. Her parça, sınıra denk gelen yazı
      bütün görünsün diye komşu alandan ctx kadar fazlasını içerir. */
@@ -89,5 +95,5 @@
   };
   const langRules = (lang) => LANG_RULES[lang] || {};
 
-  Object.assign(W, { toPixels, overlap, sameBlock, planChunks, syllables, characters, cjkWords, langRules });
+  Object.assign(W, { toPixels, overlap, sameBlock, sameText, isEcho, planChunks, syllables, characters, cjkWords, langRules });
 })();

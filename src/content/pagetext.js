@@ -21,12 +21,12 @@
         });
         for (let n; (n = it.nextNode());) {
           const known = this.nodes.get(n);
-          if (known && (n.nodeValue === known.tr || n.nodeValue === known.orig)) continue;
+          if (known && known.tries > 1 && (n.nodeValue === known.tr || n.nodeValue === known.orig)) continue;
           const t = n.nodeValue.trim();
           if (t.length < 2 || t.length > 1500 || !/[A-Za-z]{2}/.test(t)) continue;
           const p = n.parentElement;
           const r = p.getBoundingClientRect();
-          if (!r.width || r.bottom < 0 || r.top > vh || !p.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+          if (!r.width || r.bottom < 0 || r.top > vh || r.right < 0 || r.left > innerWidth || !p.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
           if (out.length >= limit || chars + t.length > 4000) return out;
           chars += t.length;
           out.push(n);
@@ -42,8 +42,10 @@
       const res = await ask(orig.map((t) => t.trim()));
       nodes.forEach((n, i) => {
         if (n.nodeValue !== orig[i]) return; // bu arada sayfa değiştirdi
-        const t = res[i] ? orig[i].replace(orig[i].trim(), () => res[i]) : orig[i];
-        this.nodes.set(n, { orig: orig[i], tr: t });
+        const tries = (this.nodes.get(n)?.tries || 0) + 1;
+        if (!res[i]) { this.nodes.set(n, { orig: orig[i], tr: orig[i], tries }); return; } // yanıtta yok: bir kez daha sorulur
+        const t = orig[i].replace(orig[i].trim(), () => res[i]);
+        this.nodes.set(n, { orig: orig[i], tr: t, tries: 2 });
         if (this.shown) n.nodeValue = t;
       });
     }
