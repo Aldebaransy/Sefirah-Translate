@@ -13,7 +13,7 @@ A Chrome extension that finds the text inside comic images, translates it with G
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered_by-Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
 ![No build step](https://img.shields.io/badge/build-none-2f7d5b)
-[![Version](https://img.shields.io/badge/version-0.5.0-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
+[![Version](https://img.shields.io/badge/version-0.6.0-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
 
 </div>
 
@@ -27,6 +27,7 @@ Many series are never translated into the language you read best, and ordinary p
 
 - **17 target languages.** Pick one from the menu; Turkish is the default.
 - **In-place translation.** Lettering is replaced inside the original balloon; the artwork around it is left alone.
+- **Lettering that matches.** Comic, plain, serif, handwritten or heavy style, with the weight, slant, colour, size and capitals of the original.
 - **More than speech balloons.** Handles thoughts, narration, captions, system windows, signs and sound effects.
 - **Translates as you scroll.** Upcoming panels are prepared before you reach them.
 - **Second look.** If readable lettering seems to be left over, that part of the image is checked once more.
@@ -135,7 +136,7 @@ src/
 - This is an early version. Translation quality and speed depend on Gemini.
 - Small or stylised lettering can be missed.
 - Curved and slanted sound effects are redrawn as straight text.
-- The original typeface is not imitated.
+- Lettering is matched with fonts already on your computer, so it is similar to the original, not identical.
 - Long words are hyphenated only in Turkish and Azerbaijani. In other languages with spaces between words, a very long word makes the text smaller.
 
 ## Contributing
