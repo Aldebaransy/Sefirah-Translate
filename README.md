@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="icons/128.png" width="96" alt="Sefirah Castle icon">
+<img src="icons/128.png" width="96" alt="Sefirah Translate icon">
 
-# Sefirah Castle
+# Sefirah Translate
 
 ### Manga & Webtoon Translate
 
