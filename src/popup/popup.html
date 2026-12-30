@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Webtoon Çevirmen</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header><h1>Webtoon Çevirmen</h1></header>
+
+<main>
+  <button id="start" class="primary">Türkçeye Çevir</button>
+  <div class="pair">
+    <button id="toggle" disabled>Orijinali Göster</button>
+    <button id="stop" disabled>Durdur</button>
+  </div>
+
+  <div id="statusBox" role="status" aria-live="polite">
+    <p id="status">Hazır</p>
+    <progress id="bar" max="1" value="0" hidden></progress>
+    <p id="detail" class="muted"></p>
+  </div>
+
+  <label class="row"><span>Kaydırdıkça otomatik çevir</span><input id="auto" type="checkbox" class="switch"></label>
+  <label class="row"><span>Sayfadaki yazıları da çevir</span><input id="pageText" type="checkbox" class="switch"></label>
+  <label class="col"><span>Türkçe metin boyutu <output id="scaleOut"></output></span>
+    <input id="fontScale" type="range" min="70" max="140" step="5"></label>
+</main>
+
+<section id="usage">
+  <div class="row"><span>Bugünkü istek</span><b id="req"></b></div>
+  <progress id="reqBar" max="1" value="0"></progress>
+  <p id="cost" class="muted"></p>
+</section>
+
+<details id="settings">
+  <summary>Ayarlar</summary>
+  <form id="keyForm">
+    <label class="col"><span>Gemini API anahtarı <em id="keyState"></em></span>
+      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Anahtarını buraya yapıştır"></label>
+    <label class="check"><input id="remember" type="checkbox"> Bu bilgisayarda hatırla</label>
+    <p class="muted">İşaretlemezsen anahtar Chrome kapanınca silinir. İşaretlersen Chrome profilinde şifrelenmeden saklanır.</p>
+    <div class="pair"><button type="submit">Kaydet</button><button type="button" id="clearKey">Sil</button></div>
+    <button type="button" id="testKey">Anahtarı dene (1 istek)</button>
+    <p id="keyMsg" class="muted" role="status"></p>
+    <p class="muted"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio'dan anahtar al</a></p>
+  </form>
+  <label class="col"><span>Model</span><select id="model"></select></label>
+  <label class="row"><span>Günlük istek sınırı</span><input id="dailyLimit" type="number" min="1" max="5000"></label>
+  <div class="row"><span>Önbellek: <span id="cache"></span></span><button id="clearCache">Temizle</button></div>
+</details>
+<script type="module" src="popup.js"></script>
+</body>
+</html>
