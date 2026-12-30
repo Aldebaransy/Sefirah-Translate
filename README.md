@@ -13,7 +13,7 @@ A Chrome extension that finds the text inside comic images, translates it with G
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered_by-Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
 ![No build step](https://img.shields.io/badge/build-none-2f7d5b)
-![Version](https://img.shields.io/badge/version-0.3.0-555)
+[![Version](https://img.shields.io/badge/version-0.4.0-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
 
 </div>
 
@@ -71,6 +71,22 @@ The interface is currently in Turkish:
 | Önbellek → Temizle | Clear the cache |
 
 An **orange dot** next to a translation means the model was not fully sure what it read. Hover over it to see the original text.
+
+## Models
+
+Choose the model under **Ayarlar → Model** (Settings). All three are listed on Gemini's free tier.
+
+| Model | When to use it |
+|---|---|
+| Gemini 3.5 Flash-Lite | Default. Fastest and cheapest. |
+| Gemini Helium | Newer and more capable, but costs more on the paid tier. |
+| Gemini 3.1 Flash-Lite | Backup. Google plans to shut it down on 7 May 2027. |
+
+If Google reports that a model is overloaded or its quota is used up, the extension continues with the next model for a while and says so in the popup: Helium → 3.5 Flash-Lite → 3.1 Flash-Lite. Your own free limits are shown in [Google AI Studio](https://aistudio.google.com/rate-limit).
+
+## Updating
+
+Changes in every version are listed under [Releases](https://github.com/KyokaCW/Sefirah-Translate/releases). To update, replace the files in your folder with the new ones, press the reload button of the extension in `chrome://extensions`, then refresh the comic page.
 
 ## Supported sites
 
