@@ -190,6 +190,16 @@
         sp.textContent = l.text;
         t.append(sp);
       }
+      const title = svg('title', {});
+      title.textContent = b.original;
+      t.prepend(title);
+      css(t, {'pointer-events':'bounding-box',cursor:'help'});
+      t.addEventListener('click', e => {
+        if (e.isTrusted && e.altKey && W.retryEnabled?.()) {
+          e.preventDefault(); e.stopPropagation();
+          W.retryBubble(f,b);
+        }
+      });
       s.append(t);
       kids.push(s);
       if (b.confidence < 0.75) {

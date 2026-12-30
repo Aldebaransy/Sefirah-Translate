@@ -439,7 +439,7 @@
       text.add(c);
       if (h > glyph * 0.6) extra++;
     }
-    hit.partial = extra > Math.max(3, letters(block.original || '') * 0.25);
+    hit.partial = extra >= 2;
   }
 
   /* img: {data,width,height} parça görüntüsü; block: {box(px), type, original, lines}
@@ -642,7 +642,7 @@
     return true;
   }
 
-  /* Çevrilmiş kutuların dışında, yan yana dizilmiş harfe benzeyen en az beş öbek var mı?
+  /* Çevrilmiş kutuların dışında, yan yana dizilmiş harfe benzeyen en az üç öbek var mı?
      OCR değildir; yalnızca ikinci bakış istemeye değer mi diye bakar. y0-y1: parçanın kendi bölümü. */
   function missingText(img, blocks, y0 = 0, y1 = img.height) {
     const { data, width, height } = img;
@@ -680,7 +680,7 @@
         for (let i = 1; i < line.length; i++) {
           const a = line[i - 1], b = line[i], ah = a.y1 - a.y0, bh = b.y1 - b.y0;
           count = b.x0 - a.x1 <= Math.max(ah, bh) * 1.5 && b.x0 >= a.x0 && Math.min(ah, bh) >= Math.max(ah, bh) * 0.6 ? count + 1 : 1;
-          if (count >= 5) return true;
+          if (count >= 3) return true;
         }
       }
       return false;

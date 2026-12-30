@@ -2,7 +2,7 @@
 const FILES = [
   'geometry.js', 'mask.js', 'layout.js',
   'adapters/webtoons.js', 'adapters/generic.js',
-  'render.js', 'pagetext.js', 'main.js',
+  'render.js', 'panel.js', 'pagetext.js', 'main.js',
 ].map((f) => `src/content/${f}`);
 
 const $ = (id) => document.getElementById(id);
@@ -32,17 +32,21 @@ function showStatus(s) {
     running: s.original ? 'Orijinal gösteriliyor, çeviri bekliyor' : s.busy ? 'Çevriliyor…' : 'Görünen bölüm çevrildi',
   }[s.phase];
   if (!s.site) return;
+  if (s.title) el.textContent = s.title;
   const c = s.counts;
   const bits = [`${c.blocks} yazı çevrildi`];
   if (c.low) bits.push(`${c.low} yazı okunamadı`);
   if (c.nofit) bits.push(`${c.nofit} yazı sığmadı`);
   if (c.failed) bits.push(`${c.failed} parça başarısız: ${s.message}`);
-  $('detail').textContent = bits.join(' · ');
+  $('detail').textContent = [s.detail,...bits].filter(Boolean).join(' · ');
 }
 
 const num = (n) => n.toLocaleString('tr-TR');
 function showInfo(i) {
   const { settings: s, usage: u } = i;
+  for (const k of ['hud','retryBubble','offscreen','smart']) $(k).checked = s[k];
+  $('breakdown').textContent = Object.entries(u.models || {}).map(([m,n])=>m.replace('gemini-','')+' × '+n).join(' · ');
+  $('left').textContent = Math.max(0,s.dailyLimit-u.requests)+' yerel hak kaldı';
   $('auto').checked = s.auto;
   $('pageText').checked = s.pageText;
   $('fontScale').value = Math.round(s.fontScale * 100);
@@ -84,6 +88,7 @@ $('stop').onclick = async () => showStatus(await page('stop'));
 $('toggle').onclick = async () => showStatus(await page('toggle'));
 // Dil değişince sayfa orijinale döner; yeni istekler ancak düğmeye basılınca gider.
 $('lang').onchange = async (e) => { await save({ lang: e.target.value }); await refresh(); };
+for (const k of ['hud','retryBubble','offscreen','smart']) $(k).onchange = e=>save({[k]:e.target.checked});
 $('auto').onchange = (e) => save({ auto: e.target.checked });
 $('pageText').onchange = (e) => save({ pageText: e.target.checked });
 $('fontScale').oninput = (e) => { $('scaleOut').textContent = `%${e.target.value}`; };
