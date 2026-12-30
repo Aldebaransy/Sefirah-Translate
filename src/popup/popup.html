@@ -9,6 +9,7 @@
 <header><h1>Webtoon Çevirmen</h1></header>
 
 <main>
+  <label class="col"><span>Hedef dil</span><select id="lang"></select></label>
   <button id="start" class="primary">Türkçeye Çevir</button>
   <div class="pair">
     <button id="toggle" disabled>Orijinali Göster</button>
@@ -23,7 +24,7 @@
 
   <label class="row"><span>Kaydırdıkça otomatik çevir</span><input id="auto" type="checkbox" class="switch"></label>
   <label class="row"><span>Sayfadaki yazıları da çevir</span><input id="pageText" type="checkbox" class="switch"></label>
-  <label class="col"><span>Türkçe metin boyutu <output id="scaleOut"></output></span>
+  <label class="col"><span>Çeviri metin boyutu <output id="scaleOut"></output></span>
     <input id="fontScale" type="range" min="70" max="140" step="5"></label>
 </main>
 

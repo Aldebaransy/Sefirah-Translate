@@ -50,6 +50,9 @@ function showInfo(i) {
   if (document.activeElement !== $('dailyLimit')) $('dailyLimit').value = s.dailyLimit;
   if (!$('model').options.length) for (const m of i.models) $('model').add(new Option(m.label, m.id));
   $('model').value = s.model;
+  if (!$('lang').options.length) for (const l of i.languages) $('lang').add(new Option(l.label, l.id));
+  $('lang').value = s.lang;
+  $('start').textContent = `${i.languages.find((l) => l.id === s.lang).to} Çevir`;
   $('req').textContent = `${num(u.requests)} / ${num(s.dailyLimit)}`;
   $('reqBar').value = Math.min(1, u.requests / s.dailyLimit);
   $('cost').textContent = `${num(u.inTokens + u.outTokens)} belirteç · ücretli katmanda yaklaşık $${u.cost.toFixed(3)}`;
@@ -78,6 +81,8 @@ async function start() {
 $('start').onclick = start;
 $('stop').onclick = async () => showStatus(await page('stop'));
 $('toggle').onclick = async () => showStatus(await page('toggle'));
+// Dil değişince sayfa orijinale döner; yeni istekler ancak düğmeye basılınca gider.
+$('lang').onchange = async (e) => { await save({ lang: e.target.value }); await refresh(); };
 $('auto').onchange = (e) => save({ auto: e.target.checked });
 $('pageText').onchange = (e) => save({ pageText: e.target.checked });
 $('fontScale').oninput = (e) => { $('scaleOut').textContent = `%${e.target.value}`; };
