@@ -13,7 +13,7 @@ A Chrome extension that finds the text inside comic images, translates it with G
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered_by-Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
 ![No build step](https://img.shields.io/badge/build-none-2f7d5b)
-[![Version](https://img.shields.io/badge/version-0.7.0-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
+[![Version](https://img.shields.io/badge/version-0.7.1-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
 
 </div>
 

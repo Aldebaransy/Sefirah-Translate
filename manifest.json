@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Webtoon Çevirmen",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Webtoon, manga ve manhwa görsellerindeki yazıları yerinde Türkçeye veya seçtiğin başka bir dile çevirir.",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "scripting", "storage"],

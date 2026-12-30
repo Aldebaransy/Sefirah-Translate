@@ -62,3 +62,50 @@ test('compare stable versions numerically, reject ambiguous tags',()=>{
   assert.equal(compare('0.7.0.0','0.7.0'),0);
   assert.throws(()=>compare('0.8.0-beta','0.7.0'));
 });
+
+test('503 retries primary, then temporarily falls back and recovers',async()=>{
+  const {clearBusy,notice,available} = await import('../src/background/gemini.js');
+  const clock=Date.now;
+  const seen=[];
+  await clearBusy();
+  globalThis.fetch=async url=>{
+    seen.push(url.split('/').pop().split(':')[0]);
+    if (seen.length<3) return Response.json({},{status:503});
+    return Response.json({candidates:[{content:{parts:[{text:'[]'}]}}]});
+  };
+  try {
+    await generate({model:DEFAULTS.model});
+    assert.deepEqual(seen,[DEFAULTS.model,DEFAULTS.model,'gemini-3.1-flash-lite']);
+    assert.match(await notice(DEFAULTS.model),/503/);
+    Date.now=()=>clock()+61000;
+    assert.equal(await available(DEFAULTS.model),DEFAULTS.model);
+  } finally { Date.now=clock; await clearBusy(); }
+});
+
+test('empty balloon box cannot borrow neighbouring ink',async()=>{
+  await import('../src/content/geometry.js');
+  await import('../src/content/mask.js');
+  const width=300,height=160,data=new Uint8ClampedArray(width*height*4).fill(255);
+  for(let x=136;x<180;x+=12) for(let y=62;y<78;y++)
+    data.fill(0,4*(width*y+x),4*(width*y+x+7));
+  const img={width,height,data};
+  const block={original:'STOP',type:'speech',lines:1,box:{x0:70,x1:120,y0:60,y1:80}};
+  assert.equal(WTC.analyze(img,block),null);
+  assert.ok(WTC.analyze(img,{...block,box:{x0:134,x1:182,y0:60,y1:80}})?.patch);
+});
+
+test('parallel fallback gives the new model its own retry',async()=>{
+  const {clearBusy}=await import('../src/background/gemini.js');
+  const seen=[];
+  await clearBusy();
+  globalThis.fetch=async url=>{
+    seen.push(url.split('/').pop().split(':')[0]);
+    if (seen.length===1) await chrome.storage.session.set({busy:{[DEFAULTS.model]:{until:Date.now()+60000,why:'503'}}});
+    if (seen.length<3) return Response.json({},{status:503});
+    return Response.json({candidates:[{content:{parts:[{text:'[]'}]}}]});
+  };
+  try {
+    await generate({model:DEFAULTS.model});
+    assert.deepEqual(seen,[DEFAULTS.model,'gemini-3.1-flash-lite','gemini-3.1-flash-lite']);
+  } finally {await clearBusy()}
+});

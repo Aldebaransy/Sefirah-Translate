@@ -40,6 +40,12 @@ export async function notice(model) {
   if (waitNote) return waitNote;
   const busy = await busyMap();
   const now = await available(model, busy);
+  if (busy[now]) return 'Uygun model yok. Yeniden deneme zamanı bekleniyor.';
+  if (busy[model]?.why.includes('(503)')) {
+    const seconds = Math.ceil((busy[model].until - Date.now()) / 1000);
+    return shortName(model) + ' geçici olarak kullanılamıyor (503). ' + shortName(now) +
+      ' seçildi. Ana model ' + seconds + ' sn sonra yeniden denenebilir.';
+  }
   return now === model ? '' : `${shortName(model)} ${busy[model].why}. Şimdilik ${shortName(now)} kullanılıyor.`;
 }
 
@@ -109,7 +115,14 @@ export async function generate({ model: chosen, system, parts, schema, signal, o
     let budget = test ? 1 : 5;
     for (let attempt = 0; ; attempt++) {
       if (!budget--) throw new ApiError('limit', 'Deneme sınırına ulaşıldı.', true);
-      if ((await busyMap())[model]) throw new ApiError('quota', 'Modeller beklemede. Daha sonra tekrar dene.', true);
+      // Bir başka istek beklerken ortak model durumu değişmiş olabilir.
+      const busy = await busyMap();
+      const next = await available(model, busy);
+      if (next !== model) {
+        model = next;
+        attempt = 0; // Toplam istek bütçesi aynı kalır.
+      }
+      if (busy[model]) throw new ApiError('quota', 'Modeller beklemede. Daha sonra tekrar dene.', true);
       if (key !== await getKey()) throw new ApiError('key', 'Anahtar değişti.', true);
       if (signal?.aborted) throw new ApiError('cancelled', 'Durduruldu');
       if (!(await reserveRequest(model, signal))) {
@@ -169,9 +182,10 @@ export async function generate({ model: chosen, system, parts, schema, signal, o
       }
       if (res.status >= 500) {
         if (last) throw new ApiError('server','Gemini yanıt vermedi.',true);
-        // İlk hata geçici olabilir; ikincisinde bekletmeden sıradaki modele geçilir.
-        if (attempt > 0 && (await switchModel(`şu an yoğun (${res.status})`, BUSY_TIME))) { attempt = -1; continue; }
         const delay = retryAfter(res, body, attempt);
+        const cooldown = res.status === 503 ? Math.max(60000, delay) : BUSY_TIME;
+        // Tek bir geçici hata ana modeli devreden çıkarmasın.
+        if (attempt > 0 && (await switchModel(`şu an yoğun (${res.status})`, cooldown))) { attempt = -1; continue; }
         if (delay > MAX_WAIT) throw new ApiError('server','Sunucu uzun bekleme istedi.',true);
         await pause(delay, `şu an yoğun (${res.status})`);
         continue;

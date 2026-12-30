@@ -330,6 +330,43 @@
       halt(e);
     }
   }
+  // Tek bir kaçak bölge için yalnızca çevresindeki pikselleri yeniden gönder.
+  // Belirsiz veya birleşik alanlarda sayfanın bağlamını koru.
+  function focusRegion(c, known) {
+    if (c.low.length || c.placed.some(o => o.partial)) return null;
+    const {width, height} = c.pixels;
+    const missing = W.localCandidates(c.pixels).filter(b => {
+      const mid = (b.y0 + b.y1) / 2 + c.y0;
+      return mid >= c.core0 && mid < c.core1 && !known.some(o => W.overlap(o, b) > .5);
+    });
+    if (missing.length !== 1) return null;
+    const b = missing[0];
+    const pad = Math.max(32, Math.min(96, b.y1 - b.y0));
+    const x = Math.max(0, b.x0 - pad), y = Math.max(0, b.y0 - pad);
+    const w = Math.min(width, b.x1 + pad) - x, h = Math.min(height, b.y1 + pad) - y;
+    if (w*h > width*height*.7) return null;
+    return {x,y,w,h,target:b};
+  }
+
+  function cropSource(c, {x,y,w,h}) {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(3, Math.max(1, 480/Math.max(w,h)));
+    canvas.width = Math.round(w*scale); canvas.height = Math.round(h*scale);
+    canvas.getContext('2d').drawImage(c.canvas,x,y,w,h,0,0,canvas.width,canvas.height);
+    return {canvas};
+  }
+
+  // Önbellekte koordinatlar kırpılmış görsele göre kalır. Çizim için bir kopyayı dönüştür.
+  function restoreRegion(c, result, {x,y,w,h,target}) {
+    const {width,height} = c.pixels;
+    const blocks = result.blocks.map(b => {
+      const [t,l,d,r] = b.box;
+      return {...b,box:[(1000*y+t*h)/height,(1000*x+l*w)/width,
+        (1000*y+d*h)/height,(1000*x+r*w)/width]};
+    }).filter(b => W.overlap(W.toPixels(b.box,width,height),target) > .35);
+    return {...result,blocks};
+  }
+
   function accept(c, res, repairs) {
     if (!current(c)) return release([c]);
     apply(c, res);
@@ -337,29 +374,37 @@
     const known = [...c.placed, ...c.low.filter((o) => !o.sure)].map((o) => o.box);
     const missed = c.low.length > 0 || c.placed.some((o) => o.partial)
       || W.missingText(c.pixels, known, c.core0 - c.y0, c.core1 - c.y0);
-    if (missed) repairs.push({ c, res }); else finish(c);
+    if (missed) repairs.push({ c, res, region: focusRegion(c,known) }); else finish(c);
   }
   async function repair(entries, run) {
     if (!entries.length) return;
     try {
       S.stage = 'Eksik yazılar kontrol ediliyor'; badge();
-      const hashes = entries.map((e) => e.c.hash + ':repair:' + e.res.blocks.map(b=>b.box.join(',')).join(';'));
+      const hashes = entries.map((e) => e.c.hash + ':repair071:' + JSON.stringify(e.region) + ':' + e.res.blocks.map(b=>b.box.join(',')).join(';'));
       const cached = await call('cacheGet', { hashes, lang: S.lang });
       for (let i = 0; i < entries.length; i++) {
-        const { c, res } = entries[i];
+        const { c, res, region } = entries[i];
         let result = cached[i];
         if (!live(run)) break;
         if (!result) {
           if (document.hidden || S.original) { release([c]); continue; }
-          const item = { ...(await encode(c)), hash: hashes[i] };
+          if (!current(c)) { release([c]); continue; }
+          S.stage = region ? 'Eksik alan büyütülüp okunuyor' : 'Eksik yazılar yeniden okunuyor';
+          badge();
+          const item = { ...(await encode(region ? cropSource(c,region) : c)), hash: hashes[i] };
           if (!live(run)) break;
           if (document.hidden || S.original) { release([c]); continue; }
           const done = (b) => c.placed.some((o) => !o.partial && o.original === b.original);
           [result] = await call('translateImages', { items: [item], lang: S.lang, context: { ...context(c.order),
-            repair: res.blocks.map((b) => ({ box: b.box, original: b.original, translated: done(b) })) } });
+            repair: region ? [] : res.blocks.map((b) => ({ box: b.box, original: b.original, translated: done(b) })) } });
         }
         if (!live(run)) break;
-        if (current(c) && result && !result.error) apply(c, result, true);
+        if (current(c) && result && !result.error) {
+          apply(c, region ? restoreRegion(c,result,region) : result, true);
+        }
+        if (region && !c.placed.some(o => W.overlap(o.box,region.target) > .35) && !c.low.length) {
+          c.low.push({box:region.target});
+        }
         finish(c);
       }
     } catch (e) {

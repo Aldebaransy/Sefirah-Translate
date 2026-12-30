@@ -17,8 +17,8 @@
       section{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;
         font:13px/1.45 system-ui;color:#e3f7ef;background:#091411f5;border:1px solid #295444;
         border-radius:16px;padding:12px;width:min(278px,80vw);box-shadow:0 10px 40px #0005}
-      strong:before{content:'✦';color:#55ecac;margin-right:8px;display:inline-block}
-      section.busy strong:before{animation:pulse 1.25s infinite alternate}
+      strong:before{content:'';background:#55ecac;width:6px;height:6px;border-radius:50%;margin-right:8px;display:none}
+      section.busy strong:before{display:inline-block;animation:pulse 1.25s infinite alternate}
       @keyframes pulse{to{opacity:.45;transform:rotate(90deg)}}
       @media(prefers-reduced-motion:reduce){section.busy strong:before{animation:none}}
       small,progress{grid-column:1/-1;color:#b1ccbf;font-size:12px;overflow-wrap:anywhere}
