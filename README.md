@@ -13,18 +13,19 @@ A Chrome extension that finds the text inside comic images, translates it with G
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered_by-Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
 ![No build step](https://img.shields.io/badge/build-none-2f7d5b)
-![Version](https://img.shields.io/badge/version-0.2.0-555)
+![Version](https://img.shields.io/badge/version-0.3.0-555)
 
 </div>
 
 ## Why
 
-Many series are never translated into the language you read best, and ordinary page translators cannot read text that is part of an image. This project aims to fix that: add a Gemini API key, open a chapter, and read it in Turkish or another language.
+Many series are never translated into the language you read best, and ordinary page translators cannot read text that is part of an image. This project aims to fix that: add a Gemini API key, choose a language, open a chapter and read.
 
-> **Language status:** version 0.2.0 translates **English → Turkish**. A language picker is not built in yet, but you can switch the target language with a small code edit. See [Using another language](#using-another-language).
+> **Languages:** translates **from English** into 17 languages. See [Supported languages](#supported-languages).
 
 ## Features
 
+- **17 target languages.** Pick one from the menu; Turkish is the default.
 - **In-place translation.** Lettering is replaced inside the original balloon; the artwork around it is left alone.
 - **More than speech balloons.** Handles thoughts, narration, captions, system windows, signs and sound effects.
 - **Translates as you scroll.** Upcoming panels are prepared before you reach them.
@@ -51,18 +52,21 @@ Many series are never translated into the language you read best, and ordinary p
 
 ## Usage
 
-Open a chapter, click the extension icon and press **Türkçeye Çevir** (Translate to Turkish). Nothing is sent until you press it.
+Open a chapter, click the extension icon, choose a language under **Hedef dil** (Target language) and press the green **… Çevir** (Translate) button. Nothing is sent until you press it.
+
+Changing the language returns the page to the original. Press the button again to translate it into the new language.
 
 The interface is currently in Turkish:
 
 | Button or setting | Meaning |
 |---|---|
-| Türkçeye Çevir | Start translating |
+| Hedef dil | Target language |
+| Türkçeye Çevir, Almancaya Çevir… | Translate to Turkish, German… |
 | Orijinali Göster | Show the original |
 | Durdur | Stop |
 | Kaydırdıkça otomatik çevir | Keep translating while scrolling |
 | Sayfadaki yazıları da çevir | Also translate text on the page |
-| Türkçe metin boyutu | Translated text size |
+| Çeviri metin boyutu | Translated text size |
 | Günlük istek sınırı | Daily request limit |
 | Önbellek → Temizle | Clear the cache |
 
@@ -77,13 +81,15 @@ An **orange dot** next to a translation means the model was not fully sure what 
 
 Sites that block access to their image files will not work, and the extension does not try to get around that.
 
-## Using another language
+## Supported languages
 
-1. In [`src/background/prompt.js`](src/background/prompt.js), change the target language and the Turkish-specific rules in `IMAGE_SYSTEM` and `TEXT_SYSTEM`, then increase `PROMPT_VERSION`.
-2. In [`src/background/service-worker.js`](src/background/service-worker.js), change `LANG` so cached translations stay separate.
-3. Word splitting in [`src/content/geometry.js`](src/content/geometry.js) follows Turkish syllable rules. Adjust `syllables` if your language needs different ones.
+The source text must be in English. You can translate it into:
 
-To translate **from** a language other than English, change the source language in the same prompts. Page text detection in `src/content/pagetext.js` also expects Latin letters.
+Arabic, Azerbaijani, Brazilian Portuguese, Chinese (Simplified), Dutch, French, German, Indonesian, Italian, Japanese, Korean, Polish, Russian, Spanish, Turkish, Ukrainian and Vietnamese.
+
+Language names in the menu are in Turkish, for example *Almanca* for German and *İspanyolca* for Spanish.
+
+To add a language, add a line to [`src/background/languages.js`](src/background/languages.js). If it needs its own font, text direction or line breaking, add it to `LANG_RULES` in [`src/content/geometry.js`](src/content/geometry.js) as well.
 
 ## Privacy and your API key
 
@@ -113,10 +119,11 @@ src/
 - Small or stylised lettering can be missed.
 - Curved and slanted sound effects are redrawn as straight text.
 - The original typeface is not imitated.
+- Long words are hyphenated only in Turkish and Azerbaijani. In other languages with spaces between words, a very long word makes the text smaller.
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Useful areas to help with are a language picker, an English interface and adapters for more sites. To add a site, use [`webtoons.js`](src/content/adapters/webtoons.js) as a starting point and add your file to the `FILES` list in [`popup.js`](src/popup/popup.js), before `generic.js`.
+Bug reports and pull requests are welcome. Useful areas to help with are an English interface, more source languages and adapters for more sites. To add a site, use [`webtoons.js`](src/content/adapters/webtoons.js) as a starting point and add your file to the `FILES` list in [`popup.js`](src/popup/popup.js), before `generic.js`.
 
 ## Disclaimer
 

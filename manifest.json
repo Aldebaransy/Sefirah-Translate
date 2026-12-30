@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Webtoon Çevirmen",
-  "version": "0.2.0",
-  "description": "Webtoon, manga ve manhwa görsellerindeki İngilizce yazıları yerinde Türkçeye çevirir. Kişisel kullanım içindir.",
+  "version": "0.3.0",
+  "description": "Webtoon, manga ve manhwa görsellerindeki İngilizce yazıları yerinde Türkçeye veya seçtiğin başka bir dile çevirir.",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": ["https://generativelanguage.googleapis.com/*"],
