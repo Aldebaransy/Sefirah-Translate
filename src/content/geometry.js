@@ -1,0 +1,63 @@
+// Saf geometri ve metin yardımcıları (DOM yok; Node testlerinde de çalışır).
+(() => {
+  const W = (globalThis.WTC ??= {});
+
+  // Gemini kutusu [ymin,xmin,ymax,xmax] 0-1000 → piksel {x0,y0,x1,y1}
+  function toPixels(box, w, h) {
+    let [y0, x0, y1, x1] = box;
+    if (y0 > y1) [y0, y1] = [y1, y0];
+    if (x0 > x1) [x0, x1] = [x1, x0];
+    const c = (v, m) => Math.min(m, Math.max(0, v));
+    return { x0: c((x0 * w) / 1000, w), y0: c((y0 * h) / 1000, h), x1: c((x1 * w) / 1000, w), y1: c((y1 * h) / 1000, h) };
+  }
+
+  const area = (b) => Math.max(0, b.x1 - b.x0) * Math.max(0, b.y1 - b.y0);
+
+  // Kesişim / küçük kutunun alanı: iç içe kutularda da 1'e yaklaşır.
+  function overlap(a, b) {
+    const i = area({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+    const m = Math.min(area(a), area(b));
+    return m > 0 ? i / m : 0;
+  }
+
+  const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+  // İki blok aynı yazı mı? Örtüşen parçalardan gelen tekrarları bulur.
+  function sameBlock(a, b) {
+    const o = overlap(a.box, b.box);
+    if (o > 0.6) return true;
+    const [p, q] = [norm(a.original), norm(b.original)];
+    return o > 0.15 && p && q && (p.includes(q) || q.includes(p));
+  }
+
+  /* Görseli dikey çekirdek parçalara böler. Her parça, sınıra denk gelen yazı
+     bütün görünsün diye komşu alandan ctx kadar fazlasını içerir. */
+  function planChunks(w, h, { maxRatio = 1.9, ctx = 0.35, hasPrev = false, hasNext = false } = {}) {
+    const n = Math.max(1, Math.ceil(h / (w * maxRatio)));
+    const step = h / n;
+    const pad = Math.round(w * ctx);
+    return Array.from({ length: n }, (_, i) => {
+      const core0 = Math.round(i * step);
+      const core1 = Math.round((i + 1) * step);
+      return {
+        core0, core1,
+        y0: i > 0 ? Math.max(0, core0 - pad) : hasPrev ? -pad : 0,
+        y1: i < n - 1 ? Math.min(h, core1 + pad) : hasNext ? h + pad : h,
+      };
+    });
+  }
+
+  const VOWEL = /[aeıioöuüâîû]/i;
+  // Türkçe heceleme: her hecede bir ünlü; ünlüden önceki tek ünsüz sonraki heceye geçer.
+  function syllables(word) {
+    const ch = [...word];
+    const v = ch.map((c, i) => (VOWEL.test(c) ? i : -1)).filter((i) => i >= 0);
+    const cuts = v.slice(1).map((i, k) => (i - v[k] > 1 ? i - 1 : i));
+    const out = [];
+    let s = 0;
+    for (const c of [...cuts, ch.length]) { out.push(ch.slice(s, c).join('')); s = c; }
+    return out.filter(Boolean);
+  }
+
+  Object.assign(W, { toPixels, overlap, sameBlock, planChunks, syllables });
+})();

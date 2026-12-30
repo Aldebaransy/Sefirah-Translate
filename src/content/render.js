@@ -1,0 +1,159 @@
+/* Çeviri katmanı. Okuyucu kapsayıcısının içinde, akışa katılmayan tek bir öğe.
+   Sayfayla birlikte kaydığı için kaydırmada hesap gerekmez; ölçü değişince
+   yalnızca görsel çerçeveleri yeniden konumlanır, içerik SVG ile ölçeklenir. */
+(() => {
+  const W = (globalThis.WTC ??= {});
+  const NS = 'http://www.w3.org/2000/svg';
+  const FONT = {
+    comic: '"Comic Sans MS", "Comic Neue", "Segoe UI", sans-serif',
+    plain: '"Segoe UI", "Noto Sans", Arial, sans-serif',
+  };
+  const fontOf = (type) => (type === 'speech' || type === 'thought' || type === 'sfx' ? FONT.comic : FONT.plain);
+  const WEIGHT = 700;
+
+  const ctx = document.createElement('canvas').getContext('2d');
+  const metrics = {};
+  function metricsFor(font) {
+    if (metrics[font]) return metrics[font];
+    const cache = new Map();
+    const width = (t) => {
+      if (!cache.has(t)) { ctx.font = `${WEIGHT} 100px ${font}`; cache.set(t, ctx.measureText(t).width / 100); }
+      return cache.get(t);
+    };
+    ctx.font = `${WEIGHT} 100px ${font}`;
+    return (metrics[font] = { width, space: width(' '), hyphen: width('-'), cap: ctx.measureText('H').actualBoundingBoxAscent / 100 });
+  }
+
+  const css = (el, o) => { for (const k in o) el.style.setProperty(k, o[k], 'important'); return el; };
+  const svg = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+
+  class Layer {
+    constructor(container) {
+      document.querySelectorAll('[data-webtoon-cevirmen]').forEach((e) => e.remove());
+      this.container = container;
+      this.oldPosition = null;
+      if (getComputedStyle(container).position === 'static') {
+        this.oldPosition = container.style.position;
+        container.style.position = 'relative';
+      }
+      this.host = document.createElement('div');
+      this.host.setAttribute('data-webtoon-cevirmen', '');
+      this.host.setAttribute('translate', 'no');
+      this.host.className = 'notranslate';
+      css(this.host, { all: 'initial', position: 'absolute', left: '0', top: '0', width: '0', height: '0', 'z-index': '5', 'pointer-events': 'none' });
+      this.root = this.host.attachShadow({ mode: 'open' });
+      container.append(this.host);
+      this.frames = new Map(); // img -> {el, w, h, blocks}
+      this.ro = new ResizeObserver(() => this.reposition());
+      this.ro.observe(container);
+    }
+
+    frame(img, w, h) {
+      let f = this.frames.get(img);
+      if (!f) {
+        f = { el: css(document.createElement('div'), { position: 'absolute' }), w, h, blocks: [] };
+        this.root.append(f.el);
+        this.frames.set(img, f);
+        this.ro.observe(img);
+        this.place(img, f);
+      }
+      return f;
+    }
+
+    place(img, f) {
+      const o = this.host.getBoundingClientRect(), r = img.getBoundingClientRect();
+      css(f.el, { left: `${r.left - o.left}px`, top: `${r.top - o.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    }
+
+    reposition() {
+      for (const [img, f] of this.frames) {
+        if (img.isConnected) this.place(img, f);
+        else { f.el.remove(); this.frames.delete(img); this.ro.unobserve(img); }
+      }
+    }
+
+    // Komşu görselin parçasından aynı yazı zaten çizildi mi?
+    has(img, w, h, block) {
+      const r = img.getBoundingClientRect(), s = r.width / w;
+      const abs = (b, rect, k) => ({ x0: rect.left + b.x0 * k, y0: rect.top + b.y0 * k, x1: rect.left + b.x1 * k, y1: rect.top + b.y1 * k });
+      const me = { box: abs(block.box, r, s), original: block.original };
+      for (const [im, f] of this.frames) {
+        const q = im.getBoundingClientRect();
+        if (q.bottom < r.top - 5 || q.top > r.bottom + 5) continue;
+        if (f.blocks.some((b) => W.sameBlock(me, { box: abs(b.box, q, q.width / f.w), original: b.original }))) return true;
+      }
+      return false;
+    }
+
+    // block koordinatları görselin doğal piksellerindedir. Sığmazsa false döner, orijinal kalır.
+    add(img, w, h, block, scale) {
+      const f = this.frame(img, w, h);
+      const node = css(document.createElement('div'), { position: 'absolute', inset: '0' });
+      const item = { ...block, node };
+      if (!this.draw(f, item, scale)) return false;
+      f.el.append(node);
+      f.blocks.push(item);
+      return true;
+    }
+
+    draw(f, b, scale) {
+      const font = fontOf(b.type);
+      const m = metricsFor(font);
+      const base = Math.max(12, b.glyph / m.cap);
+      const max = base * 1.05 * scale;
+      const fit = W.fitText(b.translation, b.area, { max, soft: Math.min(max, base * 0.72), min: Math.min(max, Math.max(9, base * 0.4)) }, m) || (b.mode === "flat" ? W.fitText(b.translation, b.area, {max: Math.min(max, 12), soft: 8, min: 6}, m) : null);
+      if (!fit) return false;
+      const pct = (v, t) => `${(v / t) * 100}%`;
+      const kids = [];
+      if (b.patch) {
+        const c = document.createElement('canvas');
+        c.width = b.patch.w; c.height = b.patch.h;
+        c.getContext('2d').putImageData(new ImageData(b.patch.rgba, b.patch.w, b.patch.h), 0, 0);
+        kids.push(css(c, { position: 'absolute', left: pct(b.patch.x, f.w), top: pct(b.patch.y, f.h), width: pct(b.patch.w, f.w), height: pct(b.patch.h, f.h) }));
+      }
+      const s = css(svg('svg', { viewBox: `0 0 ${f.w} ${f.h}`, preserveAspectRatio: 'none' }), {
+        position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', overflow: 'visible',
+      });
+      if (b.mode === 'panel') {
+        s.append(svg('rect', { x: b.box.x0 - 4, y: b.box.y0 - 4, width: b.box.x1 - b.box.x0 + 8, height: b.box.y1 - b.box.y0 + 8, rx: 8, fill: b.bg, 'fill-opacity': 0.93 }));
+      }
+      const t = svg('text', { 'font-family': font, 'font-size': fit.size, 'font-weight': WEIGHT, 'text-anchor': 'middle', fill: b.color });
+      if (b.mode === 'outline') {
+        for (const [k, v] of Object.entries({ stroke: b.outline, 'stroke-width': fit.size * 0.22, 'stroke-linejoin': 'round', 'paint-order': 'stroke' })) t.setAttribute(k, v);
+      }
+      for (const l of fit.lines) {
+        const sp = svg('tspan', { x: l.x, y: l.y });
+        sp.textContent = l.text;
+        t.append(sp);
+      }
+      s.append(t);
+      kids.push(s);
+      if (b.confidence < 0.75) {
+        const dot = css(document.createElement('div'), {
+          position: 'absolute', left: pct(b.box.x1, f.w), top: pct(b.box.y0, f.h), width: '10px', height: '10px', margin: '-5px 0 0 -2px',
+          'border-radius': '50%', background: '#e0a030', border: '1px solid #fff', 'pointer-events': 'auto', cursor: 'help',
+        });
+        dot.className = 'low';
+        dot.title = `Düşük güven. Özgün metin: ${b.original.replace(/\s+/g, ' ')}`;
+        kids.push(dot);
+      }
+      b.fit = fit;
+      b.node.replaceChildren(...kids);
+      return true;
+    }
+
+    rescale(scale) {
+      for (const f of this.frames.values()) for (const b of f.blocks) this.draw(f, b, scale);
+    }
+
+    show(on) { css(this.host, { display: on ? 'block' : 'none' }); }
+
+    destroy() {
+      this.ro.disconnect();
+      this.host.remove();
+      if (this.oldPosition !== null) this.container.style.position = this.oldPosition;
+    }
+  }
+
+  W.Layer = Layer;
+})();
