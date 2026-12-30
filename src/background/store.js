@@ -4,16 +4,24 @@
 import { DEFAULT_LANG, LANGUAGES, validLang } from './languages.js';
 
 export const MODELS = {
-  'gemini-3.8-flash': {
-    label: 'Gemini 3.8 Flash (kaliteli)',
-    thinking: 'LOW',
-    // 1 milyon belirteç başına ABD doları, ücretli katman. Kaynak: Google fiyat sayfası, 28.12.2026.
-    price: (d) => (d < new Date('2027-01-01T00:00:00Z') ? { in: 0.75, out: 3.75 } : { in: 1.5, out: 7.5 }),
-  },
+  // price: 1 milyon belirteç başına ABD doları, ücretli katman. Kaynak: Google fiyat sayfası, 30.12.2026.
+  // next: Google bu modeli vermezse (yoğunluk, kota) isteğin süreceği model. Üçü de ücretsiz katmanda var.
   'gemini-3.5-flash-lite': {
-    label: 'Gemini 3.5 Flash-Lite (ucuz)',
+    label: 'Gemini 3.5 Flash-Lite (hızlı, önerilen)',
     thinking: 'LOW',
-    price: () => ({ in: 0.3, out: 2.5 }),
+    price: { in: 0.3, out: 2.5 },
+    next: 'gemini-3.1-flash-lite',
+  },
+  'gemini-helium': {
+    label: 'Gemini Helium (daha güçlü)',
+    thinking: 'LOW',
+    price: { in: 1.5, out: 7.5 },
+    next: 'gemini-3.5-flash-lite',
+  },
+  'gemini-3.1-flash-lite': { // Google bunu 7 Mayıs 2027'de kapatacak.
+    label: 'Gemini 3.1 Flash-Lite (yedek)',
+    thinking: 'LOW',
+    price: { in: 0.25, out: 1.5 },
   },
 };
 
@@ -21,7 +29,7 @@ export const DEFAULTS = {
   auto: true,
   pageText: true,
   fontScale: 1,
-  model: 'gemini-3.8-flash',
+  model: 'gemini-3.5-flash-lite',
   lang: DEFAULT_LANG,
   dailyLimit: 150,
 };
@@ -108,7 +116,7 @@ export const addTokens = (model, meta) =>
     const u = await getUsage();
     const tin = meta?.promptTokenCount || 0;
     const tout = (meta?.candidatesTokenCount || 0) + (meta?.thoughtsTokenCount || 0);
-    const p = MODELS[model].price(new Date());
+    const p = MODELS[model].price;
     u.inTokens += tin;
     u.outTokens += tout;
     u.cost += (tin * p.in + tout * p.out) / 1e6;

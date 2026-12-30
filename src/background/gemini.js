@@ -4,8 +4,37 @@ import { MODELS, addTokens, getKey, reserveRequest } from './store.js';
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 const MAX_PARALLEL = 3;
 const MAX_ATTEMPTS = 4;
-const TIMEOUT = 120000;
+const TIMEOUT = 75000;
 const MAX_WAIT = 60000;
+const SHORT_WAIT = 20000;            // kota bu kadar kısa sürede açılacaksa model değiştirilmez
+
+// Google bir modeli vermezse istek sıradaki modelle sürer; asıl model bir süre yeniden yoklanmaz.
+const BUSY_TIME = 10 * 60000;
+const BUSY_TIME_LONG = 3 * 3600000; // günlük kota dolduysa veya model kaldırıldıysa
+const shortName = (m) => MODELS[m].label.replace(/ \(.*/, '');
+let waitNote = '';
+
+async function busyMap() {
+  const { busy = {} } = await chrome.storage.session.get('busy');
+  return Object.fromEntries(Object.entries(busy).filter(([, b]) => b.until > Date.now()));
+}
+let marks = Promise.resolve(); // eşzamanlı hatalar birbirinin kaydını ezmesin
+const markBusy = (model, why, ms) => (marks = marks.then(async () => {
+  await chrome.storage.session.set({ busy: { ...(await busyMap()), [model]: { why, until: Date.now() + ms } } });
+}).catch(() => {}));
+export const clearBusy = () => chrome.storage.session.remove('busy');
+export async function available(model, busy) {
+  busy ??= await busyMap();
+  while (busy[model] && MODELS[model].next) model = MODELS[model].next;
+  return model;
+}
+// Popup'ta gösterilir: kullanıcı neden beklediğini veya neden başka model kullanıldığını bilsin.
+export async function notice(model) {
+  if (waitNote) return waitNote;
+  const busy = await busyMap();
+  const now = await available(model, busy);
+  return now === model ? '' : `${shortName(model)} ${busy[model].why}. Şimdilik ${shortName(now)} kullanılıyor.`;
+}
 
 export class ApiError extends Error {
   // fatal: kuyruk durmalı (anahtar, kota, günlük sınır). Değilse yalnızca bu parça başarısızdır.
@@ -51,11 +80,24 @@ const isDailyQuota = (body) =>
   !!body?.error?.details?.some((d) => d.violations?.some((v) => /PerDay/i.test(`${v.quotaId} ${v.quotaMetric}`)));
 
 // parts: generateContent içerik parçaları. JSON olarak çözülmüş yanıtı döndürür.
-export async function generate({ model, system, parts, schema, signal }) {
+// onModel: yanıtı gerçekten veren modeli bildirir (yedek model kullanılmış olabilir).
+export async function generate({ model: chosen, system, parts, schema, signal, onModel }) {
   const key = await getKey();
   if (!key) throw new ApiError('nokey', 'Önce Gemini API anahtarını gir.', true);
   await acquire();
   try {
+    let model = await available(chosen);
+    // Sıradaki modele geçer; true dönerse deneme sayısı baştan başlar.
+    const switchModel = async (why, ms) => {
+      if (!MODELS[model].next) return false;
+      await markBusy(model, why, ms);
+      model = await available(MODELS[model].next);
+      return true;
+    };
+    const pause = async (ms, why) => {
+      waitNote = `${shortName(model)} ${why}. ${Math.round(ms / 1000)} sn sonra yeniden denenecek.`;
+      try { await sleep(ms, signal); } finally { waitNote = ''; }
+    };
     for (let attempt = 0; ; attempt++) {
       if (signal?.aborted) throw new ApiError('cancelled', 'Durduruldu');
       if (!(await reserveRequest())) {
@@ -80,15 +122,17 @@ export async function generate({ model, system, parts, schema, signal }) {
             },
           }),
         });
-        body = await res.json().catch(() => null);
-      } catch {
+        body = res.ok ? await res.json() : await res.json().catch(() => null); // yarıda kesilen yanıt yeniden denenir
+      } catch (e) {
         if (signal?.aborted) throw new ApiError('cancelled', 'Durduruldu');
+        if (e?.name === 'TimeoutError' && (await switchModel('yanıt vermiyor', BUSY_TIME))) { attempt = -1; continue; }
         if (last) throw new ApiError('network', 'Gemini\'ye ulaşılamadı. İnternet bağlantını denetle.', true);
-        await sleep(retryAfter(null, null, attempt), signal);
+        await pause(retryAfter(null, null, attempt), 'için bağlantı kurulamadı');
         continue;
       }
 
       if (res.ok) {
+        onModel?.(model);
         await addTokens(model, body?.usageMetadata);
         return parse(body);
       }
@@ -98,17 +142,23 @@ export async function generate({ model, system, parts, schema, signal }) {
       if (res.status === 401 || res.status === 403) {
         throw new ApiError('badkey', 'API anahtarı reddedildi. Anahtarı ve iznini denetle.', true);
       }
+      if (res.status === 404 && (await switchModel('bulunamadı', BUSY_TIME_LONG))) { attempt = -1; continue; }
       if (res.status === 404) throw new ApiError('model', 'Seçili Gemini modeli bulunamadı. Ayarlardan diğerini seç.', true);
       if (res.status === 429) {
         const wait = retryAfter(res, body, attempt);
-        if (isDailyQuota(body)) throw new ApiError('quota', 'Gemini günlük kotan doldu.', true);
+        const daily = isDailyQuota(body);
+        if ((daily || wait > SHORT_WAIT || attempt > 0)
+          && (await switchModel(daily ? 'için günlük kotan doldu' : 'için kotan doldu', daily ? BUSY_TIME_LONG : Math.max(wait, 60000)))) { attempt = -1; continue; }
+        if (daily) throw new ApiError('quota', 'Gemini günlük kotan doldu.', true);
         if (last || wait > MAX_WAIT) throw new ApiError('quota', 'Gemini istek kotası doldu. Biraz sonra yeniden başlat.', true);
-        await sleep(wait, signal);
+        await pause(wait, 'için dakikalık kotan doldu');
         continue;
       }
       if (res.status >= 500) {
-        if (last) throw new ApiError('server', 'Gemini şu an yoğun. Biraz sonra yeniden başlat.', true);
-        await sleep(retryAfter(res, body, attempt), signal);
+        // İlk hata geçici olabilir; ikincisinde bekletmeden sıradaki modele geçilir.
+        if (attempt > 0 && (await switchModel(`şu an yoğun (${res.status})`, BUSY_TIME))) { attempt = -1; continue; }
+        if (last) throw new ApiError('server', `Gemini şu an yoğun (${res.status}). Biraz sonra yeniden başlat.`, true);
+        await pause(retryAfter(res, body, attempt), `şu an yoğun (${res.status})`);
         continue;
       }
       throw new ApiError('request', `Gemini isteği kabul etmedi (HTTP ${res.status}).`, true);

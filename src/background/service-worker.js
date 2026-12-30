@@ -1,7 +1,7 @@
 import { IMAGE_SCHEMA, PROMPT_VERSION, TEXT_SCHEMA, BLOCK_TYPES, imagePreamble, imageSystem, textSystem } from './prompt.js';
 import { LANGUAGES, validLang } from './languages.js';
 import * as store from './store.js';
-import { ApiError, generate } from './gemini.js';
+import { ApiError, available, clearBusy, generate, notice } from './gemini.js';
 
 store.lockStorage();
 chrome.runtime.onInstalled.addListener(() => store.cachePrune().catch(() => {}));
@@ -44,13 +44,14 @@ async function askImages(items, ctx, model, lang, signal) {
     parts.push({ text: `Image index ${i}:` });
     parts.push({ inlineData: { mimeType: it.mime, data: it.data } });
   });
-  const out = await generate({ model, system: imageSystem(lang), schema: IMAGE_SCHEMA, parts, signal });
+  let by = model; // önbelleğe, yanıtı veren modelin adıyla girer
+  const out = await generate({ model, system: imageSystem(lang), schema: IMAGE_SCHEMA, parts, signal, onModel: (m) => { by = m; } });
   const glossary = cleanGlossary(out?.glossary);
   const results = items.map((_, i) => {
     const hit = out?.images?.find((x) => x?.index === i);
     return hit ? { blocks: cleanBlocks(hit.blocks), glossary } : { error: 'Gemini bu parça için yanıt vermedi.' };
   });
-  await store.cacheSet(items.flatMap((it, i) => (results[i].error ? [] : [[imageKey(it.hash, model, lang), results[i]]])));
+  await store.cacheSet(items.flatMap((it, i) => (results[i].error ? [] : [[imageKey(it.hash, by, lang), results[i]]])));
   return results;
 }
 
@@ -76,14 +77,23 @@ async function translateImages(msg, signal) {
   }
 }
 
+// Seçili model yoğunken yedeğin verdiği yanıtlar da önbellekten okunur; seçili modelinki önceliklidir.
+async function cached(model, keys) {
+  const now = await available(model);
+  const [own, other] = await Promise.all([store.cacheGet(keys(model)), now === model ? null : store.cacheGet(keys(now))]);
+  return own.map((v, i) => v ?? other?.[i] ?? null);
+}
+
 async function translateTexts(list, lang, signal) {
   const { model } = await store.getSettings();
-  const keys = await Promise.all(list.map(async (t) => `txt:${lang}:${PROMPT_VERSION}:${model}:${await sha(t)}`));
-  const out = await store.cacheGet(keys);
+  const hashes = await Promise.all(list.map(sha));
+  const keys = (m) => hashes.map((h) => `txt:${lang}:${PROMPT_VERSION}:${m}:${h}`);
+  const out = await cached(model, keys);
+  let by = model;
   const miss = list.map((t, i) => ({ i, t })).filter(({ i }) => out[i] === null);
   if (miss.length) {
     const res = await generate({
-      model, system: textSystem(lang), schema: TEXT_SCHEMA, signal,
+      model, system: textSystem(lang), schema: TEXT_SCHEMA, signal, onModel: (m) => { by = m; },
       parts: [{ text: JSON.stringify(miss) }],
     });
     const save = [];
@@ -91,7 +101,7 @@ async function translateTexts(list, lang, signal) {
       const t = str(r?.t, 3000);
       if (!t || !miss.some((m) => m.i === r.i)) continue;
       out[r.i] = t;
-      save.push([keys[r.i], t]);
+      save.push([keys(by)[r.i], t]);
     }
     await store.cacheSet(save);
   }
@@ -121,6 +131,7 @@ async function testKey() {
 
 const status = async () => ({
   settings: await store.getSettings(),
+  notice: await notice((await store.getSettings()).model),
   usage: await store.getUsage(),
   key: await store.keyState(),
   cache: await store.cacheCount().catch(() => 0),
@@ -131,8 +142,9 @@ const status = async () => ({
 // Yalnızca eklentinin kendi sayfaları (popup) çağırabilir.
 const PRIVATE = {
   status,
-  saveSettings: async (m) => { await store.saveSettings(m.patch); return status(); },
-  setKey: async (m) => { await store.setKey(String(m.key || '').trim(), !!m.remember); return status(); },
+  // Model yeniden seçilince yoğunluk kaydı silinir: kullanıcı modeli baştan denemek istiyordur.
+  saveSettings: async (m) => { await store.saveSettings(m.patch); if (m.patch?.model) await clearBusy(); return status(); },
+  setKey: async (m) => { await store.setKey(String(m.key || '').trim(), !!m.remember); await clearBusy(); return status(); },
   clearKey: async () => { await store.clearKey(); return status(); },
   clearCache: async () => { await store.cacheClear(); return status(); },
   testKey,
@@ -144,7 +156,7 @@ const PUBLIC = {
   config: async () => ({ ...(await store.getSettings()), hasKey: (await store.keyState()) !== 'none' }),
   cacheGet: async (m) => {
     const { model } = await store.getSettings();
-    return store.cacheGet(m.hashes.map((h) => imageKey(h, model, validLang(m.lang))));
+    return cached(model, (by) => m.hashes.map((h) => imageKey(h, by, validLang(m.lang))));
   },
   translateImages: (m, signal) => translateImages(m, signal),
   translateTexts: (m, signal) => translateTexts(m.texts, validLang(m.lang), signal),
