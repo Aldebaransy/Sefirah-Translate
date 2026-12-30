@@ -4,24 +4,54 @@
 (() => {
   const W = (globalThis.WTC ??= {});
   const NS = 'http://www.w3.org/2000/svg';
+  // Windows ve macOS'ta hazır bulunan yazı tipleri; internetten bir şey yüklenmez.
   const FONT = {
     comic: '"Comic Sans MS", "Comic Neue", "Segoe UI", sans-serif',
-    plain: '"Segoe UI", "Noto Sans", Arial, sans-serif',
+    sans: '"Segoe UI", "Helvetica Neue", "Noto Sans", Arial, sans-serif',
+    serif: 'Cambria, Georgia, "Noto Serif", "Times New Roman", serif',
+    hand: '"Segoe Print", "Bradley Hand", "Marker Felt", "Comic Sans MS", cursive',
+    heavy: 'Impact, "Arial Black", "Segoe UI Black", sans-serif',
   };
-  const fontOf = (type, rules) => rules.font || (type === 'speech' || type === 'thought' || type === 'sfx' ? FONT.comic : FONT.plain);
-  const WEIGHT = 700;
+  // Tarzı bilinmeyen yazıda (model vermemişse) türüne göre seçilir.
+  const styleOf = (b) => b.font || (['speech', 'thought', 'sfx'].includes(b.type) ? 'comic' : 'sans');
+  const fontOf = (b, rules) => (rules.font ? (styleOf(b) === 'serif' && rules.serif) || rules.font : FONT[styleOf(b)]);
 
   const ctx = document.createElement('canvas').getContext('2d');
   const metrics = {};
-  function metricsFor(font) {
-    if (metrics[font]) return metrics[font];
+  function metricsFor(font, weight = 700, slant = '') {
+    const key = `${slant} ${weight} ${font}`;
+    if (metrics[key]) return metrics[key];
     const cache = new Map();
     const width = (t) => {
-      if (!cache.has(t)) { ctx.font = `${WEIGHT} 100px ${font}`; cache.set(t, ctx.measureText(t).width / 100); }
+      if (!cache.has(t)) { ctx.font = `${slant} ${weight} 100px ${font}`; cache.set(t, ctx.measureText(t).width / 100); }
       return cache.get(t);
     };
-    ctx.font = `${WEIGHT} 100px ${font}`;
-    return (metrics[font] = { width, space: width(' '), hyphen: width('-'), cap: ctx.measureText('H').actualBoundingBoxAscent / 100 });
+    ctx.font = `${slant} ${weight} 100px ${font}`;
+    return (metrics[key] = { width, space: width(' '), hyphen: width('-'), cap: ctx.measureText('H').actualBoundingBoxAscent / 100 });
+  }
+
+  // Yazı tipinin çizgi kalınlığının büyük harf boyuna oranı; özgün yazıyla aynı yolla ölçülür.
+  const strokes = {};
+  function strokeRatio(font, weight) {
+    const key = `${weight} ${font}`;
+    if (strokes[key]) return strokes[key];
+    const c = document.createElement('canvas');
+    c.width = 1000; c.height = 140;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.font = `${weight} 100px ${font}`;
+    g.fillText('HAMBURGEFONS', 10, 110);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    const cover = Float32Array.from({ length: c.width * c.height }, (_, i) => d[i * 4 + 3] / 255);
+    return (strokes[key] = W.strokeOf(cover, c.width, c.height) / (metricsFor(font, weight).cap * 100));
+  }
+  /* Ölçülen kalınlığa en yakın ağırlık; aradaki fark harf çevresine ince bir çizgiyle tamamlanır.
+     extra: bu çizginin büyük harf boyuna oranı. */
+  function weigh(font, stroke) {
+    if (!stroke) return { weight: 700, extra: 0 };
+    const bold = strokeRatio(font, 700);
+    const weight = stroke > bold * 0.95 ? 700 : 400;
+    const extra = stroke - strokeRatio(font, weight);
+    return { weight, extra: extra > 0.012 ? Math.min(extra, 0.09) : 0 };
   }
 
   const css = (el, o) => { for (const k in o) el.style.setProperty(k, o[k], 'important'); return el; };
@@ -92,7 +122,7 @@
     add(img, w, h, block, scale) {
       const f = this.frame(img, w, h);
       const node = css(document.createElement('div'), { position: 'absolute', inset: '0' });
-      const item = { ...block, node };
+      const item = { ...block, node, translation: W.matchCase(block.original, block.translation, this.lang) };
       if (!this.draw(f, item, scale)) return null;
       f.el.append(node);
       f.blocks.push(item);
@@ -126,8 +156,11 @@
     }
 
     draw(f, b, scale) {
-      const font = fontOf(b.type, this.rules);
-      const m = metricsFor(font);
+      const font = fontOf(b, this.rules);
+      const { weight, extra } = weigh(font, b.stroke);
+      // Arapça, Çince, Japonca ve Korecede eğik yazı alışılmış değildir.
+      const slant = b.slant && !['ar', 'zh', 'ja', 'ko'].includes(this.lang) ? 'italic' : '';
+      const m = metricsFor(font, weight, slant);
       const base = Math.max(12, b.glyph / m.cap);
       const fit = this.fit(b, m, base, scale);
       if (!fit) return false;
@@ -145,9 +178,12 @@
       if (b.mode === 'panel') {
         s.append(svg('rect', { x: b.box.x0 - 4, y: b.box.y0 - 4, width: b.box.x1 - b.box.x0 + 8, height: b.box.y1 - b.box.y0 + 8, rx: 8, fill: b.bg, 'fill-opacity': 0.93 }));
       }
-      const t = svg('text', { 'font-family': font, 'font-size': fit.size, 'font-weight': WEIGHT, 'text-anchor': 'middle', fill: b.color, lang: this.lang, direction: this.rules.rtl ? 'rtl' : 'ltr' });
+      const t = svg('text', { 'font-family': font, 'font-size': fit.size, 'font-weight': weight, 'font-style': slant || 'normal', 'text-anchor': 'middle', fill: b.color, lang: this.lang, direction: this.rules.rtl ? 'rtl' : 'ltr' });
       if (b.mode === 'outline') {
         for (const [k, v] of Object.entries({ stroke: b.outline, 'stroke-width': fit.size * 0.22, 'stroke-linejoin': 'round', 'paint-order': 'stroke' })) t.setAttribute(k, v);
+      }
+      if (b.mode === 'flat' && extra) {
+        for (const [k, v] of Object.entries({ stroke: b.color, 'stroke-width': extra * m.cap * fit.size, 'stroke-linejoin': 'round' })) t.setAttribute(k, v);
       }
       for (const l of fit.lines) {
         const sp = svg('tspan', { x: l.x, y: l.y });

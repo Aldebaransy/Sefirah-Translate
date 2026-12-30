@@ -82,18 +82,26 @@
   }
 
   /* Dilin yerleşim kuralları. split: sığmayan sözcük nasıl bölünür (hyphen: hece ve tire,
-     char: tiresiz, her harfte). words: boşluksuz yazıda sözcükleri ayırmak için dil kodu. font: Comic Sans'ta
-     harfleri eksik olan diller için yazı tipi. */
+     char: tiresiz, her harfte). words: boşluksuz yazıda sözcükleri ayırmak için dil kodu. font: harfleri
+     sıradan yazı tiplerinde eksik olan diller için yazı tipi; serif: aynı dilde tırnaklı yazı için. */
   const LANG_RULES = {
     tr: { split: 'hyphen' },
     az: { split: 'hyphen' },
-    ja: { split: 'char', words: 'ja', font: '"Yu Gothic UI", Meiryo, "Hiragino Sans", "Noto Sans JP", sans-serif' },
-    zh: { split: 'char', words: 'zh', font: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif' },
-    ko: { split: 'char', font: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif' },
-    ar: { rtl: true, font: '"Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif' },
-    vi: { font: '"Segoe UI", "Noto Sans", Arial, sans-serif' },
+    ja: { split: 'char', words: 'ja', font: '"Yu Gothic UI", Meiryo, "Hiragino Sans", "Noto Sans JP", sans-serif', serif: '"Yu Mincho", "MS Mincho", "Hiragino Mincho ProN", "Noto Serif JP", "Yu Gothic UI", serif' },
+    zh: { split: 'char', words: 'zh', font: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif', serif: 'SimSun, "Songti SC", "Noto Serif SC", serif' },
+    ko: { split: 'char', font: '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif', serif: 'Batang, AppleMyungjo, "Noto Serif KR", "Malgun Gothic", serif' },
+    ar: { rtl: true, font: '"Segoe UI", "Noto Sans Arabic", Tahoma, sans-serif', serif: '"Times New Roman", "Noto Naskh Arabic", serif' },
+    vi: { font: '"Segoe UI", "Noto Sans", Arial, sans-serif', serif: 'Cambria, "Times New Roman", "Noto Serif", serif' },
   };
+  // Özgün yazı tümü büyük harfse çeviri de öyle olur. Özgün metinde de geçen
+  // adlar (çeviride baş harfi büyük olanlar) İngilizce kuralıyla büyür: Lily → LILY, LİLY değil.
+  function matchCase(original, translation, lang) {
+    const caps = original.match(/\p{L}/gu) || [];
+    if (caps.length < 2 || /\p{Ll}/u.test(original) || !/\p{Ll}/u.test(translation)) return translation;
+    const same = new Set((original.match(/[\p{L}\p{N}]+/gu) || []).map((w) => w.toLowerCase()));
+    return translation.replace(/[\p{L}\p{N}]+/gu, (w) => (/^\p{Lu}/u.test(w) && same.has(w.toLowerCase()) ? w.toUpperCase() : w.toLocaleUpperCase(lang)));
+  }
   const langRules = (lang) => LANG_RULES[lang] || {};
 
-  Object.assign(W, { toPixels, overlap, sameBlock, sameText, isEcho, planChunks, syllables, characters, cjkWords, langRules });
+  Object.assign(W, { toPixels, overlap, sameBlock, sameText, isEcho, planChunks, syllables, characters, cjkWords, langRules, matchCase });
 })();

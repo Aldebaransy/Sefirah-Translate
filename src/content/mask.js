@@ -388,8 +388,16 @@
     if (contrast(color, bg) < 2) color = readable(bg);
 
     const abs = { x0: tb.x0 + win.x0, y0: tb.y0 + win.y0, x1: tb.x1 + win.x0, y1: tb.y1 + win.y0 };
+    const full = quantile(strong.map((s) => s[0]), 0.7);
+    const cover = new Float32Array(pw * ph);
+    for (let y = 0; y < ph; y++) for (let x = 0; x < pw; x++) {
+      const id = label[(y + p.y0) * ww + x + p.x0];
+      if (!id || isText[id]) cover[y * pw + x] = Math.min(1, dev(((y + p.y0 + win.y0) * width + x + p.x0 + win.x0) * 4) / full);
+    }
     return {
       mode: 'flat',
+      stroke: strokeOf(cover, pw, ph) / quantile(heights, 0.8),
+      slant: slantOf(hit.lines, label, ww),
       box: abs,
       patch: { x: p.x0 + win.x0, y: p.y0 + win.y0, w: pw, h: ph, rgba },
       bg: hex(bg),
@@ -489,6 +497,40 @@
     }
     if(count < (box.x1-box.x0)*(box.y1-box.y0)*0.45) return null;
     return {left,right};
+  }
+
+  /* Ortalama çizgi kalınlığı (piksel): alan ile çevrenin oranı. cover: 0-1 mürekkep payı.
+     Kenar yumuşatması sonucu değiştirmez; yazı tipleri de aynı ölçüyle tartılır (render.js). */
+  function strokeOf(cover, w, h) {
+    let area = 0, edge = 0;
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+      const v = cover[y * w + x];
+      area += v;
+      edge += Math.hypot(cover[y * w + x + 1] - v, cover[(y + 1) * w + x] - v);
+    }
+    return edge ? (2 * area) / edge : 0;
+  }
+
+  // Harflerin sağa eğikliği (derece): dik çizgilerin sütunlarda en iyi toplandığı açı.
+  function slantOf(lines, label, ww) {
+    if (!lines || lines.reduce((a, l) => a + l.n, 0) < 6) return 0;
+    const score = (deg) => {
+      const k = Math.tan((deg * Math.PI) / 180);
+      let sum = 0;
+      for (const l of lines) {
+        const pad = Math.ceil(l.y1 - l.y0), bins = new Float32Array(l.x1 - l.x0 + pad * 2);
+        const own = new Set(l.comps.map((c) => c.id));
+        for (let y = l.y0; y < l.y1; y++) for (let x = l.x0; x < l.x1; x++) {
+          if (own.has(label[y * ww + x])) bins[Math.round(x - l.x0 + pad - (l.y1 - y) * k)]++;
+        }
+        for (const v of bins) sum += v * v;
+      }
+      return sum;
+    };
+    const base = score(0);
+    let best = 0, top = base;
+    for (let d = 3; d <= 27; d += 3) { const s = score(d); if (s > top) { top = s; best = d; } }
+    return best >= 6 && top > base * 1.06 ? best : 0;
   }
 
   // Maskeyi doldurur: düz zeminde tek renk, geçişli zeminde kenardan içe doğru ortalama.
@@ -645,5 +687,5 @@
     };
     return seen((k) => gray[k] < 135, (k) => gray[k] > 200) || seen((k) => gray[k] > 175, (k) => gray[k] < 100);
   }
-  Object.assign(W, { analyze, isBlank, contrast, unhex, missingText });
+  Object.assign(W, { analyze, strokeOf, isBlank, contrast, unhex, missingText });
 })();
