@@ -13,7 +13,7 @@ A Chrome extension that finds the text inside comic images, translates it with G
 ![Manifest V3](https://img.shields.io/badge/Chrome-Manifest_V3-4285F4?logo=googlechrome&logoColor=white)
 ![Gemini API](https://img.shields.io/badge/Powered_by-Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
 ![No build step](https://img.shields.io/badge/build-none-2f7d5b)
-[![Version](https://img.shields.io/badge/version-0.4.0-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
+[![Version](https://img.shields.io/badge/version-0.5.0-555)](https://github.com/KyokaCW/Sefirah-Translate/releases)
 
 </div>
 
@@ -29,6 +29,7 @@ Many series are never translated into the language you read best, and ordinary p
 - **In-place translation.** Lettering is replaced inside the original balloon; the artwork around it is left alone.
 - **More than speech balloons.** Handles thoughts, narration, captions, system windows, signs and sound effects.
 - **Translates as you scroll.** Upcoming panels are prepared before you reach them.
+- **Second look.** If readable lettering seems to be left over, that part of the image is checked once more.
 - **Consistent wording.** Recent lines and a running glossary are sent as context, so ranks, skills and places keep the same name.
 - **Page text too.** Titles, author notes and comments can also be translated.
 - **One-click original.** Switch between the translation and the original at any time.
@@ -70,7 +71,7 @@ The interface is currently in Turkish:
 | Günlük istek sınırı | Daily request limit |
 | Önbellek → Temizle | Clear the cache |
 
-An **orange dot** next to a translation means the model was not fully sure what it read. Hover over it to see the original text.
+An **orange dot** next to a translation means the model was not fully sure what it read, so the wording may be wrong. Hover over it to see the original text.
 
 ## Models
 
@@ -119,7 +120,7 @@ To add a language, add a line to [`src/background/languages.js`](src/background/
 
 1. A site adapter finds the comic images and splits long strips into chunks.
 2. Gemini returns the text, its translation and its approximate position as JSON.
-3. The extension locates the actual letter pixels and fills them with the background colour.
+3. The position is only a hint: the extension finds the matching paragraph in the pixels and fills its letters with the background colour.
 4. The translation is fitted to the free space and drawn on a layer above the image.
 
 ```
