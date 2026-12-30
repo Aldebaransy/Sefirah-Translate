@@ -106,14 +106,19 @@ let chain = Promise.resolve();
 const serial = (fn) => (chain = chain.then(fn, fn));
 
 // Sınır dolmadıysa bir istek hakkı ayırır. Paralel istekler sırayla sayılır.
-export const reserveRequest = (model) =>
+export const reserveRequest = (model, signal) =>
   serial(async () => {
     const [u, s] = [await getUsage(), await getSettings()];
-    if (u.requests >= s.dailyLimit) return false;
+    if (signal?.aborted || u.requests >= s.dailyLimit) return false;
+    const before = structuredClone(u);
     u.requests++;
     u.models ??= {};
     u.models[model] = (u.models[model] || 0) + 1;
     await chrome.storage.local.set({ usage: u });
+    if (signal?.aborted) {
+      await chrome.storage.local.set({usage:before});
+      return false;
+    }
     return true;
   });
 

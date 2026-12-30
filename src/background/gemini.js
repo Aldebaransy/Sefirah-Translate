@@ -112,7 +112,8 @@ export async function generate({ model: chosen, system, parts, schema, signal, o
       if ((await busyMap())[model]) throw new ApiError('quota', 'Modeller beklemede. Daha sonra tekrar dene.', true);
       if (key !== await getKey()) throw new ApiError('key', 'Anahtar değişti.', true);
       if (signal?.aborted) throw new ApiError('cancelled', 'Durduruldu');
-      if (!(await reserveRequest(model))) {
+      if (!(await reserveRequest(model, signal))) {
+        if (signal?.aborted) throw new ApiError('cancelled','Durduruldu');
         throw new ApiError('limit', 'Belirlediğin günlük istek sınırı doldu.', true);
       }
       const last = !budget || attempt >= MAX_ATTEMPTS - 1;

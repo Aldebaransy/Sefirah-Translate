@@ -38,7 +38,7 @@
   W.panel = (enabled,s,onStop) => {
     if (!enabled) { host?.remove(); last = null; return; }
     const key = [s.phase,s.busy,s.title,s.detail,s.progress.done,s.progress.total].join('|');
-    if (last === key) return;
+    if (last === key && (!s.busy || host?.isConnected)) return;
     last = key;
     if (!host?.isConnected) build();
     clearTimeout(timer);

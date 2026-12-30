@@ -35,11 +35,12 @@
       return out;
     }
 
-    async run(ask, selection) {
+    async run(ask, selection, valid = () => true) {
       const nodes = selection ? selection.filter(([n,t])=>n.isConnected && n.nodeValue===t).map(([n])=>n) : this.collect();
       if (!nodes.length) return;
       const orig = nodes.map((n) => n.nodeValue);
       const res = await ask(orig.map((t) => t.trim()));
+      if (!valid()) return;
       nodes.forEach((n, i) => {
         if (n.nodeValue !== orig[i]) return; // bu arada sayfa değiştirdi
         const tries = (this.nodes.get(n)?.tries || 0) + 1;

@@ -266,6 +266,7 @@
 
   async function pump() {
     if (document.hidden || S.phase !== 'running' || S.original) return;
+    if (S.jobs) badge();
     if (!W.alive()) { S.phase = 'stopped'; return; }
     if (S.adapter.chapter() !== S.chapter) { stop(); return; }
     const run = S.run;
@@ -314,9 +315,9 @@
       if (S.run !== run) return;
       ready.forEach((c, i) => { if (!current(c)) { release([c]); return; } if (hit[i]) { S.hits++; accept(c, hit[i], repairs); } else miss.push(c); });
       if (!miss.length) { await repair(repairs, run); return; }
-      if (!live(run)) { release(miss); return; }
+      if (!live(run) || document.hidden || S.original) { release(ready); return; }
       const items = await Promise.all(miss.map(encode));
-      if (!live(run)) { if (S.run === run) release(miss); return; }
+      if (!live(run) || document.hidden || S.original) { if (S.run === run) release(ready); return; }
       S.stage = "Gemini çeviriyor"; badge();
       const res = await call('translateImages', { items, lang: S.lang, context: context(miss[0].order) });
       if (S.run !== run) return;
@@ -349,8 +350,10 @@
         let result = cached[i];
         if (!live(run)) break;
         if (!result) {
+          if (document.hidden || S.original) { release([c]); continue; }
           const item = { ...(await encode(c)), hash: hashes[i] };
           if (!live(run)) break;
+          if (document.hidden || S.original) { release([c]); continue; }
           const done = (b) => c.placed.some((o) => !o.partial && o.original === b.original);
           [result] = await call('translateImages', { items: [item], lang: S.lang, context: { ...context(c.order),
             repair: res.blocks.map((b) => ({ box: b.box, original: b.original, translated: done(b) })) } });
@@ -390,7 +393,8 @@
     S.manualText = true;
     S.textBusy = true;
     try {
-      await S.text.run((texts) => { badge(); return call('translateTexts', { texts, lang: S.lang }); }, S.cfg.auto ? null : S.manualNodes);
+      await S.text.run((texts) => { badge(); return call('translateTexts', { texts, lang: S.lang }); }, S.cfg.auto ? null : S.manualNodes,
+        () => live(run) && S.cfg.pageText && S.adapter.chapter() === S.chapter);
     } catch (e) {
       if (S.run === run && e.fatal && e.code !== 'cancelled') halt(e);
     } finally { if (live(run)) { S.textBusy = false; badge(); } }
@@ -402,6 +406,7 @@
     timer = setTimeout(() => { timer = 0; pump(); }, 65);
   }
   addEventListener('scroll', schedule, { passive: true, capture: true });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
   addEventListener('resize', schedule, { passive: true });
   // Kaydırma olmadan sonradan beliren başlık, yorum ve görseller için seyrek denetim.
   setInterval(() => { if (S.phase === 'running' && !S.original && !document.hidden) schedule(); }, 700);

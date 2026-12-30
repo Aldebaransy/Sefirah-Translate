@@ -39,3 +39,18 @@ test('parallel reservations obey local cap',async()=>{
   const result=await Promise.all(Array.from({length:6},()=>reserveRequest(DEFAULTS.model)));
   assert.equal(result.filter(Boolean).length,2);
 });
+test('abort during reservation restores both counters without sending',async()=>{
+  await chrome.storage.session.remove('busy');
+  await saveSettings({dailyLimit:100});
+  const before=await getUsage();
+  const controller=new AbortController();
+  const write=chrome.storage.local.set;
+  chrome.storage.local.set=async d=>{await write(d);controller.abort()};
+  let sent=0;
+  globalThis.fetch=async()=>{sent++};
+  try {
+    await assert.rejects(generate({model:DEFAULTS.model,signal:controller.signal}),{code:'cancelled'});
+    assert.equal(sent,0);
+    assert.deepEqual(await getUsage(),before);
+  } finally {chrome.storage.local.set=write}
+});
