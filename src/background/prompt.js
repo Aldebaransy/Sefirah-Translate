@@ -2,11 +2,13 @@ import { LANGUAGES } from './languages.js';
 
 // Gemini'ye giden yönerge ve yanıt şeması. Metni değiştirirsen PROMPT_VERSION'ı artır:
 // önbellek anahtarına girer, eski çeviriler yeniden kullanılmaz.
-export const PROMPT_VERSION = 2;
+export const PROMPT_VERSION = 3;
 
 export const BLOCK_TYPES = ['speech', 'thought', 'narration', 'caption', 'system', 'sfx', 'sign'];
 
-// Türkçe için üretilen metin PROMPT_VERSION 2 ile aynıdır; eski önbellek geçerli kalır.
+// Harflerin tarzı. Kalınlık ve eğiklik modelden istenmez, piksellerden ölçülür (mask.js).
+export const FONT_STYLES = ['comic', 'sans', 'serif', 'hand', 'heavy'];
+
 export function imageSystem(lang) {
   const L = LANGUAGES[lang];
   const article = /^[AEIO]/.test(L.name) ? 'an' : 'a';
@@ -31,6 +33,7 @@ For each block return:
 - translation: the ${L.name} translation, without manual line breaks.
 - box_2d: [ymin, xmin, ymax, xmax], integers normalised 0-1000 to that image. Box ALL lettering in the same block, from the first to last glyph in every line; leave a small 1-2% margin around the outermost glyphs to avoid clipping. Never omit detached punctuation, short words, or letters at the right edge. Do not include the balloon outline.
 - type: speech, thought, narration, caption (coloured or plain text outside balloons), system (game/status window), sfx, or sign.
+- font: the look of the lettering. comic = rounded hand-lettered comic book letters, the usual balloon font; sans = plain typed letters without serifs; serif = letters with serifs or slab serifs, like a book; hand = loose handwriting or script; heavy = very thick, condensed or poster-like letters. Judge the letter shapes, not the block type.
 - text_color: main fill colour of the lettering as #rrggbb.
 - confidence: 0 to 1, how certain you are that you read the text correctly.
 
@@ -65,13 +68,14 @@ export const IMAGE_SCHEMA = {
             type: 'ARRAY',
             items: {
               type: 'OBJECT',
-              required: ['order', 'original', 'translation', 'box_2d', 'type', 'text_color', 'confidence'],
+              required: ['order', 'original', 'translation', 'box_2d', 'type', 'font', 'text_color', 'confidence'],
               properties: {
                 order: { type: 'INTEGER' },
                 original: { type: 'STRING' },
                 translation: { type: 'STRING' },
                 box_2d: { type: 'ARRAY', items: { type: 'INTEGER' }, minItems: '4', maxItems: '4' },
                 type: { type: 'STRING', enum: BLOCK_TYPES },
+                font: { type: 'STRING', enum: FONT_STYLES },
                 text_color: { type: 'STRING' },
                 confidence: { type: 'NUMBER' },
               },

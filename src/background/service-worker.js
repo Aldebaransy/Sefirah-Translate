@@ -1,4 +1,4 @@
-import { IMAGE_SCHEMA, PROMPT_VERSION, TEXT_SCHEMA, BLOCK_TYPES, imagePreamble, imageSystem, textSystem } from './prompt.js';
+import { IMAGE_SCHEMA, PROMPT_VERSION, TEXT_SCHEMA, BLOCK_TYPES, FONT_STYLES, imagePreamble, imageSystem, textSystem } from './prompt.js';
 import { LANGUAGES, validLang } from './languages.js';
 import * as store from './store.js';
 import { ApiError, available, clearBusy, generate, notice } from './gemini.js';
@@ -26,6 +26,7 @@ export function cleanBlocks(list) {
       translation: str(b?.translation, 1500).replace(/\s*\n\s*/g, ' '),
       box: Array.isArray(b?.box_2d) && b.box_2d.length === 4 ? b.box_2d.map(Number) : null,
       type: BLOCK_TYPES.includes(b?.type) ? b.type : 'caption',
+      font: FONT_STYLES.includes(b?.font) ? b.font : null,
       color: /^#[0-9a-f]{6}$/i.test(b?.text_color) ? b.text_color.toLowerCase() : null,
       confidence: Math.min(1, Math.max(0, Number(b?.confidence) || 0)),
     }))
