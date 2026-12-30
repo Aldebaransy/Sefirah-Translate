@@ -1,6 +1,8 @@
 // Ayarlar, API anahtarı, günlük kullanım ve çeviri önbelleği.
 // Anahtar yalnızca burada okunur; içerik betiğine hiçbir mesajla verilmez.
 
+import { DEFAULT_LANG, LANGUAGES, validLang } from './languages.js';
+
 export const MODELS = {
   'gemini-3.8-flash': {
     label: 'Gemini 3.8 Flash (kaliteli)',
@@ -20,6 +22,7 @@ export const DEFAULTS = {
   pageText: true,
   fontScale: 1,
   model: 'gemini-3.8-flash',
+  lang: DEFAULT_LANG,
   dailyLimit: 150,
 };
 
@@ -34,6 +37,7 @@ export async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
   const s = { ...DEFAULTS, ...settings };
   if (!MODELS[s.model]) s.model = DEFAULTS.model;
+  s.lang = validLang(s.lang);
   return s;
 }
 
@@ -43,6 +47,7 @@ export async function saveSettings(patch) {
   if (typeof patch.pageText === 'boolean') s.pageText = patch.pageText;
   if (Number.isFinite(patch.fontScale)) s.fontScale = Math.min(1.4, Math.max(0.7, patch.fontScale));
   if (MODELS[patch.model]) s.model = patch.model;
+  if (Object.hasOwn(LANGUAGES, patch.lang ?? '')) s.lang = patch.lang;
   if (Number.isFinite(patch.dailyLimit)) s.dailyLimit = Math.min(5000, Math.max(1, Math.round(patch.dailyLimit)));
   await chrome.storage.local.set({ settings: s });
   return s;

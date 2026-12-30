@@ -1,18 +1,18 @@
-import { IMAGE_SCHEMA, IMAGE_SYSTEM, PROMPT_VERSION, TEXT_SCHEMA, TEXT_SYSTEM, BLOCK_TYPES, imagePreamble } from './prompt.js';
+import { IMAGE_SCHEMA, PROMPT_VERSION, TEXT_SCHEMA, BLOCK_TYPES, imagePreamble, imageSystem, textSystem } from './prompt.js';
+import { LANGUAGES, validLang } from './languages.js';
 import * as store from './store.js';
 import { ApiError, generate } from './gemini.js';
 
 store.lockStorage();
 chrome.runtime.onInstalled.addListener(() => store.cachePrune().catch(() => {}));
 
-const LANG = 'tr';
 const jobs = new Map(); // sekme numarası -> süren isteklerin durdurucuları
 
 const sha = async (text) => {
   const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, '0')).join('');
 };
-const imageKey = (hash, model) => `img:${LANG}:${PROMPT_VERSION}:${model}:${hash}`;
+const imageKey = (hash, model, lang) => `img:${lang}:${PROMPT_VERSION}:${model}:${hash}`;
 
 // Modelden gelen her alan denetlenir; sayfaya yalnızca bu temiz biçim gider.
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -38,26 +38,27 @@ const cleanGlossary = (list) =>
     .map((g) => ({ source: str(g?.source, 80), target: str(g?.target, 80) }))
     .filter((g) => g.source && g.target);
 
-async function askImages(items, ctx, model, signal) {
+async function askImages(items, ctx, model, lang, signal) {
   const parts = [{ text: imagePreamble(ctx) }];
   items.forEach((it, i) => {
     parts.push({ text: `Image index ${i}:` });
     parts.push({ inlineData: { mimeType: it.mime, data: it.data } });
   });
-  const out = await generate({ model, system: IMAGE_SYSTEM, schema: IMAGE_SCHEMA, parts, signal });
+  const out = await generate({ model, system: imageSystem(lang), schema: IMAGE_SCHEMA, parts, signal });
   const glossary = cleanGlossary(out?.glossary);
   const results = items.map((_, i) => {
     const hit = out?.images?.find((x) => x?.index === i);
     return hit ? { blocks: cleanBlocks(hit.blocks), glossary } : { error: 'Gemini bu parça için yanıt vermedi.' };
   });
-  await store.cacheSet(items.flatMap((it, i) => (results[i].error ? [] : [[imageKey(it.hash, model), results[i]]])));
+  await store.cacheSet(items.flatMap((it, i) => (results[i].error ? [] : [[imageKey(it.hash, model, lang), results[i]]])));
   return results;
 }
 
 async function translateImages(msg, signal) {
   const { model } = await store.getSettings();
+  const lang = validLang(msg.lang);
   try {
-    return await askImages(msg.items, msg.context, model, signal);
+    return await askImages(msg.items, msg.context, model, lang, signal);
   } catch (e) {
     if (e.fatal || e.code === 'cancelled' || !(e instanceof ApiError)) throw e;
     if (msg.items.length === 1) return [{ error: e.message }];
@@ -65,7 +66,7 @@ async function translateImages(msg, signal) {
     const out = [];
     for (const it of msg.items) {
       try {
-        out.push(...(await askImages([it], msg.context, model, signal)));
+        out.push(...(await askImages([it], msg.context, model, lang, signal)));
       } catch (e2) {
         if (e2.fatal || e2.code === 'cancelled') throw e2;
         out.push({ error: e2.message });
@@ -75,14 +76,14 @@ async function translateImages(msg, signal) {
   }
 }
 
-async function translateTexts(list, signal) {
+async function translateTexts(list, lang, signal) {
   const { model } = await store.getSettings();
-  const keys = await Promise.all(list.map(async (t) => `txt:${LANG}:${PROMPT_VERSION}:${model}:${await sha(t)}`));
+  const keys = await Promise.all(list.map(async (t) => `txt:${lang}:${PROMPT_VERSION}:${model}:${await sha(t)}`));
   const out = await store.cacheGet(keys);
   const miss = list.map((t, i) => ({ i, t })).filter(({ i }) => out[i] === null);
   if (miss.length) {
     const res = await generate({
-      model, system: TEXT_SYSTEM, schema: TEXT_SCHEMA, signal,
+      model, system: textSystem(lang), schema: TEXT_SCHEMA, signal,
       parts: [{ text: JSON.stringify(miss) }],
     });
     const save = [];
@@ -105,9 +106,9 @@ async function testKey() {
   g.fillStyle = '#000'; g.font = 'bold 30px sans-serif'; g.textAlign = 'center';
   g.fillText('GOOD MORNING,', 210, 70); g.fillText('MY FRIEND!', 210, 110);
   const bytes = new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer());
-  const { model } = await store.getSettings();
+  const { model, lang } = await store.getSettings();
   const out = await generate({
-    model, system: IMAGE_SYSTEM, schema: IMAGE_SCHEMA,
+    model, system: imageSystem(lang), schema: IMAGE_SCHEMA,
     parts: [
       { text: imagePreamble({}) }, { text: 'Image index 0:' },
       { inlineData: { mimeType: 'image/png', data: btoa(String.fromCharCode(...bytes)) } },
@@ -124,6 +125,7 @@ const status = async () => ({
   key: await store.keyState(),
   cache: await store.cacheCount().catch(() => 0),
   models: Object.entries(store.MODELS).map(([id, m]) => ({ id, label: m.label })),
+  languages: Object.entries(LANGUAGES).map(([id, l]) => ({ id, label: l.label, to: l.to })),
 });
 
 // Yalnızca eklentinin kendi sayfaları (popup) çağırabilir.
@@ -136,15 +138,16 @@ const PRIVATE = {
   testKey,
 };
 
-// İçerik betiği de çağırabilir; hiçbiri anahtarı döndürmez.
+// İçerik betiği de çağırabilir; hiçbiri anahtarı döndürmez. Dili sayfa bildirir: ayar başka
+// sekmede değişse de süren sayfa başladığı dilde kalır.
 const PUBLIC = {
   config: async () => ({ ...(await store.getSettings()), hasKey: (await store.keyState()) !== 'none' }),
   cacheGet: async (m) => {
     const { model } = await store.getSettings();
-    return store.cacheGet(m.hashes.map((h) => imageKey(h, model)));
+    return store.cacheGet(m.hashes.map((h) => imageKey(h, model, validLang(m.lang))));
   },
   translateImages: (m, signal) => translateImages(m, signal),
-  translateTexts: (m, signal) => translateTexts(m.texts, signal),
+  translateTexts: (m, signal) => translateTexts(m.texts, validLang(m.lang), signal),
   cancel: async (_m, _s, tab) => { jobs.get(tab)?.forEach((c) => c.abort()); jobs.delete(tab); },
   badge: async (m, _s, tab) => {
     if (tab === undefined) return;
