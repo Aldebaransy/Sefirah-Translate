@@ -54,3 +54,11 @@ test('abort during reservation restores both counters without sending',async()=>
     assert.deepEqual(await getUsage(),before);
   } finally {chrome.storage.local.set=write}
 });
+
+import {compare} from '../src/popup/releases.js';
+test('compare stable versions numerically, reject ambiguous tags',()=>{
+  assert.equal(compare('v0.10.0','0.7.0'),1);
+  assert.equal(compare('v0.6.0','0.7.0'),-1);
+  assert.equal(compare('0.7.0.0','0.7.0'),0);
+  assert.throws(()=>compare('0.8.0-beta','0.7.0'));
+});

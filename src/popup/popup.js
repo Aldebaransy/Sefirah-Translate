@@ -125,3 +125,24 @@ async function refresh() {
 [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 await refresh();
 setInterval(() => refresh().catch(() => {}), 800);
+
+import {checkRelease} from './releases.js';
+let checking = false;
+async function check(force) {
+  if (checking) return;
+  checking = true;
+  $('checkRelease').disabled = true;
+  $('releaseStatus').textContent = 'GitHub kontrol ediliyor…';
+  try { $('releaseStatus').textContent = await checkRelease(force); }
+  catch { $('releaseStatus').textContent = 'Sürüm doğrulanamadı.'; }
+  finally { checking = false; $('checkRelease').disabled = false; }
+}
+$('checkRelease').onclick = () => check(true);
+$('autoCheck').checked = (await chrome.storage.local.get('autoCheck')).autoCheck === true;
+$('autoCheck').onchange = async e => {
+  const on = e.target.checked;
+  await chrome.storage.local.set({autoCheck:on});
+  if (on) check(false);
+  else $('releaseStatus').textContent = '';
+};
+if ($('autoCheck').checked) check(false);

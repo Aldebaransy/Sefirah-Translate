@@ -7,6 +7,7 @@
 </head>
 <body>
 <header class="row"><h1>✦ Sefirah</h1><a href="https://github.com/KyokaCW/Sefirah-Translate/releases/latest" target="_blank" rel="noreferrer">0.7.0 · Son sürüme bak ↗</a></header>
+<p id="releaseStatus" role="status" class="muted"></p>
 
 <main>
   <label class="col"><span>Otomatik algıla → Hedef dil</span><select id="lang"></select></label>
@@ -63,6 +64,11 @@
   <p class="muted">Geçiş sırası 3.5 Flash-Lite → 3.1 Flash-Lite → Helium</p>
   <label class="row"><span>Günlük istek sınırı</span><input id="dailyLimit" type="number" min="1" max="5000"></label>
   <div class="row"><span>Önbellek: <span id="cache"></span></span><button id="clearCache">Temizle</button></div>
+</details>
+<details><summary>GitHub sürüm kontrolü</summary>
+  <label class="row">Menü açıldığında günde bir kontrol et<input class="switch" id="autoCheck" type="checkbox"></label>
+  <p class="muted">GitHub bağlantı adresini görür. Yalnızca sürüm bilgisi alınır. Kurulum elle yapılır.</p>
+  <button id="checkRelease">Şimdi kontrol et</button>
 </details>
 <script type="module" src="popup.js"></script>
 </body>

@@ -78,7 +78,7 @@ An **orange dot** next to a translation means the model was not fully sure what 
 
 Hover over translated lettering for the detected original. Under **Deneysel özellikler**, you can enable Alt + click to send just the detected text of one balloon for another translation. This uses quota and the replacement lasts only on the current page. The other beta uses OffscreenCanvas for local JPEG encoding. Translation still uses Gemini.
 
-Smart reading adjusts lookahead to scrolling speed and remaining local budget. At 90% it queues only visible images. The counter tracks attempts on this device by local calendar day, not the remaining Google project quota. Page text is off by default for new installs. The release link opens GitHub manually and does not install code.
+Smart reading adjusts lookahead to scrolling speed and remaining local budget. At 90% it queues only visible images. The counter tracks attempts on this device by local calendar day, not the remaining Google project quota. Page text is off by default for new installs. Check the latest stable release manually or opt in to one GitHub API check per day when opening the popup. Checks send no reading data or Gemini key. Updates are installed manually.
 
 ## Models
 
